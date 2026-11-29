@@ -14,7 +14,13 @@ const sharedApiClientDir = path.resolve(projectRoot, '..', 'web', 'src');
  * @type {import('@react-native/metro-config').MetroConfig}
  */
 const config = {
+  // The endpoint is inlined by Babel and changes independently of source files.
+  cacheVersion: `kurt-api:${process.env.KURT_MOBILE_API_URL ?? ''}`,
   watchFolders: [sharedApiClientDir],
+  resolver: {
+    // Babel helpers for shared files outside mobile/ come from this app.
+    nodeModulesPaths: [path.join(projectRoot, 'node_modules')],
+  },
 };
 
 module.exports = mergeConfig(getDefaultConfig(projectRoot), config);

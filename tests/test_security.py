@@ -55,18 +55,16 @@ class SecurityTests(unittest.TestCase):
         from unittest.mock import AsyncMock, MagicMock
         response = MagicMock(); response.json.return_value = {'choices': [{'message': {'content': 'ok'}}]}
         response.status_code = 200
-        async def lines():
-            yield 'data: [DONE]'
-        response.aiter_lines.side_effect = lines
-        stream_context = MagicMock(); stream_context.__aenter__ = AsyncMock(return_value=response); stream_context.__aexit__ = AsyncMock(return_value=False)
-        client = MagicMock(); client.stream.return_value = stream_context
+        client = MagicMock(); client.post = AsyncMock(return_value=response)
         context = MagicMock(); context.__aenter__ = AsyncMock(return_value=client); context.__aexit__ = AsyncMock(return_value=False)
         async def request():
             router = ModelRouter()
-            async for _ in router.call_openrouter('model', [{'role':'user','content':SECRET}], stream=False): pass
+            return [chunk async for chunk in router.call_openrouter(
+                'model', [{'role':'user','content':SECRET}], stream=False)]
         with patch.dict(os.environ, {'OPENROUTER_API_KEY': SECRET}), patch('kurt.core.router.httpx.AsyncClient', return_value=context):
-            asyncio.run(request())
-        kwargs = client.stream.call_args.kwargs
+            self.assertEqual(asyncio.run(request()), ['ok'])
+        client.post.assert_awaited_once()
+        kwargs = client.post.call_args.kwargs
         self.assertEqual(kwargs['headers']['Authorization'], 'Bearer ' + SECRET)
         self.assertNotIn(SECRET, json.dumps(kwargs['json']['messages']))
 

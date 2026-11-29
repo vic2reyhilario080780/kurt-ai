@@ -21,8 +21,6 @@ from pathlib import Path
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
-from rich.text import Text
-from rich.live import Live
 from rich import box
 
 from kurt.core.file_ops import (
@@ -1108,14 +1106,10 @@ async def _run_agent(
         full_response = ""
         try:
             route_options = {"native_tools": agent_function_schemas(active_tools)} if getattr(router, "supports_native_tools", False) else {}
-            with Live(Text(""), refresh_per_second=8, console=console) as live:
-                async for chunk in NativeToolRouter(router, on_status=console.print)._chunks(
-                    analysis.provider, analysis.model, messages, route_options
-                ):
-                    full_response += chunk
-                    # Show thinking in dim
-                    preview = full_response[-200:].replace("\n", " ")
-                    live.update(Text(f" {preview}", style="dim"))
+            async for chunk in NativeToolRouter(router, on_status=console.print)._chunks(
+                analysis.provider, analysis.model, messages, route_options
+            ):
+                full_response += chunk
         except Exception as e:
             console.print(f"\n[red]❌ AI error: {e}[/red]")
             break
@@ -1127,6 +1121,10 @@ async def _run_agent(
         tool_name, tool_params = parse_tool_call(full_response)
 
         if not tool_name:
+            from kurt.capabilities.bridge import INVALID_TOOL_REPLY, looks_like_tool_request
+            if looks_like_tool_request(full_response):
+                console.print(INVALID_TOOL_REPLY, markup=False)
+                break
             # AI responded but no tool call — treat as final answer
             step.is_done = True
             step.done_summary = full_response

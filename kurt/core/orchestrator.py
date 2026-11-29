@@ -35,6 +35,7 @@ class TaskAnalysis:
     reason: str
     fallback_model: str
     fallback_provider: str
+    review_math: bool = False
 
 
 # Model routing table - libre muna, paid as fallback

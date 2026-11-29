@@ -8,25 +8,18 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StatusBar, StyleSheet, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, Platform, StatusBar, StyleSheet, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiError, Tenant, createKurtClient } from '../web/src/api-client/client';
 import { asyncStorageTokenStore } from './src/tokenStore';
 import AuthScreen from './src/AuthScreen';
 import ChatScreen from './src/ChatScreen';
 
-// Platform-specific localhost addressing for local dev against a kurt/saas
-// instance running on the same machine as this bundler:
-//   - iOS Simulator: http://localhost:8099 (shares the host's network stack)
-//   - Android Emulator: http://10.0.2.2:8099 (10.0.2.2 is the emulator's
-//     alias for the host machine — localhost inside the emulator is the
-//     emulator itself, not your Mac)
-//   - A real device: neither works — use your machine's LAN IP or a
-//     deployed HTTPS origin instead.
-// See mobile/README.md for how to override this without editing the file.
-const DEFAULT_BASE_URL = 'http://localhost:8099';
-
-const client = createKurtClient({ baseUrl: DEFAULT_BASE_URL, tokenStore: asyncStorageTokenStore });
+// Inlined by Babel. Local simulator and emulator builds can omit the setting.
+declare const __KURT_API_ORIGIN__: string | null;
+const apiOrigin = __KURT_API_ORIGIN__ ??
+  (Platform.OS === 'android' ? 'http://10.0.2.2:8099' : 'http://localhost:8099');
+const client = createKurtClient({ baseUrl: apiOrigin, tokenStore: asyncStorageTokenStore });
 
 function KurtApp() {
   const [tenant, setTenant] = useState<Tenant | null>(null);

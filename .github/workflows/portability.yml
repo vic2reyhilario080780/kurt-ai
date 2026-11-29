@@ -1,7 +1,10 @@
-name: Desktop portability smoke checks
+name: Release candidate checks
 on:
   push:
   pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   portable:
     strategy:
@@ -14,7 +17,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install -e ".[web,media,migration,voice]"
+      - run: python -m pip install ".[web,media,migration,voice]"
+      - run: python -m pip check
+      - name: Smoke test installed CLI and bundled catalog outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          kurt version
+          kurt library verify
       - run: python -m unittest discover -s tests -p test_portability.py -v
       - run: python -m unittest discover -s tests -p test_credential_transfer.py -v
       - run: python -m unittest discover -s tests -p test_speech_recognition.py -v
@@ -31,3 +40,67 @@ jobs:
       - run: python -m kurt.main device status
       - run: python -m kurt.main --help
       - run: python -m kurt.main version
+  clients:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [web, desktop, mobile, extension]
+    defaults:
+      run:
+        working-directory: ${{ matrix.client }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.client }}/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        if: matrix.client != 'web'
+        working-directory: web
+      - run: npm run build
+        if: matrix.client == 'web' || matrix.client == 'desktop'
+        env:
+          VITE_KURT_API_URL: https://api.staging.example
+      - name: Verify staging extension package
+        if: matrix.client == 'extension'
+        env:
+          VITE_KURT_API_URL: https://api.staging.example
+        run: |
+          npm run build -- --mode staging
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, existsSync } from 'node:fs';
+          import { dirname, resolve } from 'node:path';
+          const manifest = JSON.parse(readFileSync('dist/manifest.json', 'utf8'));
+          assert.deepEqual(manifest.host_permissions, [process.env.VITE_KURT_API_URL + '/*']);
+          const popup = resolve('dist', manifest.action.default_popup);
+          const html = readFileSync(popup, 'utf8');
+          const script = html.match(/<script[^>]* src="([^"]+)"/)?.[1];
+          assert.ok(script?.startsWith('./') && existsSync(resolve(dirname(popup), script)));
+          assert.ok(readFileSync(resolve(dirname(popup), script), 'utf8').includes(process.env.VITE_KURT_API_URL));
+          NODE
+      - run: npm test -- --runInBand
+        if: matrix.client == 'mobile'
+      - run: npm exec -- tsc --noEmit
+        if: matrix.client == 'mobile'
+      - name: Build and verify Android and iOS JavaScript bundles
+        if: matrix.client == 'mobile'
+        env:
+          KURT_MOBILE_API_URL: https://api.staging.example
+        run: |
+          for platform in android ios; do
+            npm exec -- react-native bundle --platform "$platform" --dev false --entry-file index.js --bundle-output "$RUNNER_TEMP/kurt-$platform.jsbundle" --max-workers 2
+            grep -qF "$KURT_MOBILE_API_URL" "$RUNNER_TEMP/kurt-$platform.jsbundle"
+          done
+  staging-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install ".[saas]"
+      - run: python -m tools.verify_staging_api

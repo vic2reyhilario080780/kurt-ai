@@ -77,6 +77,19 @@ Verified by running exactly this sequence: `/health`, admin token issuance,
 and `kurt cloud status`/`ask` all behaved as documented against a real
 running process, not just the ASGI test transport.
 
+## Staging API smoke test
+
+With `.[saas]` installed and OpenSSL on PATH, run
+`python -m tools.verify_staging_api` from the checkout. It starts a temporary
+loopback HTTPS server, checks CORS and the cookie and bearer session flows,
+and executes chat through a fixture provider. Its accounts, TLS material, and
+database are disposable.
+
+Set `VITE_KURT_API_URL` when building the web, desktop, and extension clients
+for staging. Set `KURT_MOBILE_API_URL` when bundling the mobile client. For web
+cookie sessions, serve the web and API on the same site and set
+`KURT_SAAS_WEB_ORIGIN` if they use different origins.
+
 ## Provisioning outline — operator only
 
 Use separate identities/hosts for public web/mobile backend, provider-key custody and the worker runtime. The supplied API and runner are a single-host prototype boundary; do not mount a Docker socket into a public web frontend. Access to a container daemon is privileged. Split the runner into a private authenticated job service before multi-host deployment.

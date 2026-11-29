@@ -5,7 +5,7 @@
   "description": "Kurt browser extension (Manifest V3) — reuses web/src's chat UI as its popup.",
   "type": "module",
   "scripts": {
-    "build": "tsc -b && vite build && mkdir -p dist && cp manifest.json dist/manifest.json"
+    "build": "tsc -b && vite build"
   },
   "dependencies": {
     "react": "^18.3.1",

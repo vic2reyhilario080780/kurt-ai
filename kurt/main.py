@@ -304,6 +304,7 @@ async def stream_response(analysis, messages, session_id, no_memory, verbose, pr
     base_router.excluded_providers = {execution.exhausted_provider} if execution and execution.exhausted_provider else set()
     live_holder = {"live": None}
     full_response = ""
+    review_options = {}
     if analysis.task_type not in {TaskType.IMAGE, TaskType.MUSIC, TaskType.VIDEO, TaskType.TRANSCRIBE}:
         from kurt.capabilities.bridge import NativeToolRouter
         on_tool = (lambda name: console.print(f"[dim]🔧 {name}[/dim]")) if verbose else None
@@ -328,12 +329,15 @@ async def stream_response(analysis, messages, session_id, no_memory, verbose, pr
                 analysis.model, analysis.provider = selected.model, selected.provider
                 analysis.fallback_model, analysis.fallback_provider = selected.fallback_model, selected.fallback_provider
                 analysis.reason = selected.reason
+                if selected.review_math:
+                    review_options["math_reviewer"] = (selected.fallback_provider, selected.fallback_model)
                 console.print(f"{analysis.reason} → {analysis.provider}/{analysis.model}", markup=False, style="dim cyan")
             async for chunk in router.route(
                 provider=analysis.provider,
                 model=analysis.model,
                 messages=messages,
                 temperature=temperature,
+                **review_options,
             ):
                 full_response += chunk
                 live.update(Text(redact(full_response)))
@@ -372,6 +376,8 @@ async def stream_response(analysis, messages, session_id, no_memory, verbose, pr
         skip_same_provider_fallback = is_auth_error and analysis.provider == analysis.fallback_provider
 
         if (analysis.fallback_model != analysis.model or analysis.fallback_provider != analysis.provider) and not skip_same_provider_fallback:
+            if getattr(getattr(e, 'response', None), 'status_code', None) == 402:
+                console.print(f"Payment required by {analysis.provider}.", markup=False)
             console.print(f"↩ Trying fallback: {analysis.fallback_provider}/{analysis.fallback_model}", markup=False, style="yellow")
             try:
                 full_response = ""
@@ -381,6 +387,7 @@ async def stream_response(analysis, messages, session_id, no_memory, verbose, pr
                         model=analysis.fallback_model,
                         messages=messages,
                         temperature=temperature,
+                        **review_options,
                     ):
                         full_response += chunk
                         live.update(Text(redact(full_response)))
@@ -389,14 +396,18 @@ async def stream_response(analysis, messages, session_id, no_memory, verbose, pr
             except Exception as e2:
                 if verbose:
                     console.print(f"[red]❌ Fallback also failed: {e2}[/red]")
-                if "429" in str(e2):
+                if getattr(getattr(e2, 'response', None), 'status_code', None) == 402:
+                    console.print(f"Payment required by {analysis.fallback_provider}. The request is incomplete.", markup=False)
+                elif "429" in str(e2):
                     scope = "desktop task" if analysis.task_type == TaskType.DESKTOP else "request"
                     console.print(f"AI provider rate limit reached ({analysis.fallback_provider}/{analysis.fallback_model}). The {scope} is incomplete; resume after the limit resets.", markup=False)
                 else:
                     _show_no_key_help()
                 return
         else:
-            if "429" in err_str:
+            if getattr(getattr(e, 'response', None), 'status_code', None) == 402:
+                console.print(f"Payment required by {analysis.provider}. The request is incomplete.", markup=False)
+            elif "429" in err_str:
                 scope = "desktop task" if analysis.task_type == TaskType.DESKTOP else "request"
                 console.print(f"AI provider rate limit reached ({analysis.provider}/{analysis.model}). The {scope} is incomplete; resume after the limit resets.", markup=False)
             else:

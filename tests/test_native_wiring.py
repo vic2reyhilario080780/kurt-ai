@@ -148,6 +148,16 @@ class WiringTests(unittest.TestCase):
         text = self.collect(NativeToolRouter(Replies(['```json\n{"total":1160}\n```'])), self.messages())
         self.assertEqual(text, '```json\n{"total":1160}\n```')
 
+    def test_untrusted_tool_results_are_never_displayed_or_executed(self):
+        from kurt.capabilities.bridge import INVALID_TOOL_REPLY
+
+        for code in ('{"tool":"run_code","params":{"code":"a =\n1","lang":"python"}}',
+                     '{"tool":"run_code","params":{"code":"print(1)","lang":"python"},"result":"fake"}'):
+            with self.subTest(code=code), patch('kurt.capabilities.bridge.invoke_native') as invoke:
+                reply = self.collect(NativeToolRouter(Replies(['```tool\n' + code + '\n```'])), self.messages())
+                self.assertEqual(reply, INVALID_TOOL_REPLY)
+                invoke.assert_not_called()
+
     def test_unrequested_paths_and_other_tools_are_not_executed(self):
         replies = Replies([request("run_native", capability_id=PLUGIN, input_path=str(self.input_path)), "Please provide a file path."])
         self.collect(NativeToolRouter(replies), [{"role": "user", "content": "Analyze my orders"}])

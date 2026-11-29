@@ -97,7 +97,7 @@ class ModelRouter:
             "Content-Type": "application/json",
         }
 
-        if native_tools:
+        if native_tools or not stream:
             async for chunk in self._call_tool_chat(model, messages, stream, native_tools,
                                                     "https://openrouter.ai/api/v1/chat/completions", headers,
                                                     temperature=temperature):

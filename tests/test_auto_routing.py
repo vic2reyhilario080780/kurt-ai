@@ -51,6 +51,60 @@ class AutoRoutingTests(unittest.TestCase):
         self.assertFalse(router.calls[0][3]['stream'])
         self.assertNotIn('native_tools', router.calls[0][3])
 
+    def test_complex_math_uses_advanced_candidate_and_simple_math_keeps_economical_candidate(self):
+        pool = [POOL[0], {**POOL[1], 'advanced': True}]
+        with patch.object(routing, 'candidates', return_value=pool):
+            for complexity, requested, expected in (('complex', 0, 'reasoner'), ('simple', 1, 'planner')):
+                router = Router({'candidate_id': requested, 'task': 'math', 'complexity': complexity})
+                selected = asyncio.run(routing.select_model(router, conversation_analysis(), [
+                    {'role': 'user', 'content': 'Solve and check.'}]))
+                self.assertEqual(selected.model, expected)
+                self.assertEqual(selected.review_math, complexity == 'complex')
+
+    def test_math_review_replaces_draft_without_providing_tools(self):
+        from kurt.capabilities.bridge import NativeToolRouter
+
+        class MathRouter(Router):
+            async def route(self, provider, model, messages, **options):
+                self.calls.append((provider, model, messages, options))
+                yield 'Corrected derivation.' if options.get('stream') is False else 'Incorrect draft.'
+
+        router = MathRouter()
+        async def collect():
+            return ''.join([chunk async for chunk in NativeToolRouter(router).route(
+                'openrouter', 'reasoner', [{'role': 'user', 'content': 'Solve x² = 4.'}],
+                math_reviewer=('groq', 'checker'))])
+
+        self.assertEqual(asyncio.run(collect()), 'Corrected derivation.')
+        self.assertEqual(len(router.calls), 2)
+        self.assertEqual(router.calls[-1][:2], ('groq', 'checker'))
+        self.assertIn('Incorrect draft.', router.calls[-1][2][-1]['content'])
+        self.assertIn('Solve x² = 4.', router.calls[-1][2][-1]['content'])
+        self.assertNotIn('native_tools', router.calls[-1][3])
+
+    def test_failed_math_review_labels_draft_as_unchecked(self):
+        result = asyncio.run(routing.review_math_answer(
+            Router(httpx.ConnectError('synthetic')), 'openrouter', 'reasoner',
+            [{'role': 'user', 'content': 'Solve x² = 4.'}], 'Draft derivation.'))
+        self.assertIn('Math review unavailable.', result)
+        self.assertTrue(result.endswith('Draft derivation.'))
+
+    def test_openrouter_delivers_nonstreaming_review_text(self):
+        from kurt.core.router import ModelRouter
+
+        def handle(request):
+            payload = json.loads(request.content)
+            self.assertFalse(payload['stream'])
+            self.assertNotIn('tools', payload)
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'Checked solution.'}}]})
+
+        router = ModelRouter()
+        with patch.object(router, '_has_key', return_value=True), \
+                patch.object(router, '_http_client', return_value=httpx.AsyncClient(transport=httpx.MockTransport(handle))):
+            result = asyncio.run(routing.review_math_answer(
+                router, 'openrouter', 'reasoner', [{'role': 'user', 'content': 'Solve x² = 4.'}], 'Draft.'))
+        self.assertEqual(result, 'Checked solution.')
+
     def test_invalid_or_failed_selector_keeps_configured_planner(self):
         for response in ('not json', [], {'candidate_id':True}, {'candidate_id':99,'task':'coding','complexity':'complex'},
                          {'candidate_id':1,'task':'delete files','complexity':'complex'}, httpx.ConnectError('synthetic')):
@@ -97,15 +151,20 @@ class AutoRoutingTests(unittest.TestCase):
     def test_large_catalog_is_bounded_before_selector_request(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
-            (root/'models.json').write_text(json.dumps([
+            rows = [
                 {'id':f'model-{i}','description':'catalog text '*1000,
                  'supported_parameters':['tools','reasoning'] if i%2 else ['tools']}
-                for i in range(500)]))
+                for i in range(500)]
+            advanced_models = ['anthropic/claude-fable-example', 'anthropic/claude-opus-example',
+                               'google/gemini-example-hydrogen']
+            rows.extend({'id': model, 'supported_parameters': ['tools']} for model in advanced_models)
+            (root/'models.json').write_text(json.dumps(rows))
             with patch('kurt.models.openrouter.CACHE_DIR',root):
                 pool=routing.candidates(Router())
         self.assertLessEqual(len(pool),25)
         self.assertTrue(all(len(c['description'])<=160 for c in pool))
         self.assertTrue(any(c.get('reasoning') for c in pool))
+        self.assertEqual({c['model'] for c in pool if c.get('advanced')}, set(advanced_models))
 
     def test_excluded_provider_and_oversized_latest_task_are_not_sent(self):
         router=Router(); router.excluded_providers={'openrouter'}
@@ -163,7 +222,7 @@ class AutoRoutingTests(unittest.TestCase):
             async def route(self, provider, model, messages, **options):
                 if options.get('stream') is not False and model == 'reasoner':
                     request=httpx.Request('POST','https://example.test/chat')
-                    response=httpx.Response(404,request=request)
+                    response=httpx.Response(402,request=request)
                     raise httpx.HTTPStatusError('synthetic',request=request,response=response)
                 async for chunk in super().route(provider,model,messages,**options): yield chunk
         router=FallbackRouter(); analysis=conversation_analysis(); output=io.StringIO()
@@ -174,6 +233,7 @@ class AutoRoutingTests(unittest.TestCase):
              patch.object(main,'save_message') as save:
             answer=asyncio.run(main.stream_response(analysis,[{'role':'user','content':'∫₀¹…'}],'s',False,False,execution=ExecutionSession('auto','auto')))
         self.assertEqual(answer,'Verified fixture answer.')
+        self.assertIn('Payment required by openrouter.',output.getvalue())
         self.assertIn('Trying fallback: groq/planner',output.getvalue())
         self.assertEqual(analysis.model,'planner')
         self.assertEqual(save.call_args.args[-1],'planner')

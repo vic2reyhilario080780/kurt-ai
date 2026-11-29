@@ -21,16 +21,23 @@ Then in Chrome: `chrome://extensions` → enable Developer mode → **Load
 unpacked** → select `extension/dist`.
 
 Before that works, a `kurt/saas` API instance must be reachable at the
-origin listed in `manifest.json`'s `host_permissions` (default
-`http://localhost:8099/*`, matching `web/README.md`'s local dev instructions)
+origin configured at build time (default `http://localhost:8099`,
+matching `web/README.md`'s local dev instructions)
 — Chrome extensions get cross-origin `fetch` to a declared `host_permissions`
 origin without needing any server-side CORS configuration, unlike a regular
 web page.
 
+## Build against staging
+
+```sh
+VITE_KURT_API_URL=https://api.staging.example npm run build -- --mode staging
+```
+
+Use your deployed HTTPS API origin. The build sets the popup's API URL and
+generates the matching host permission in `dist/manifest.json`.
+
 ## Before shipping this anywhere real
 
-- `manifest.json`'s `host_permissions` and the popup's `VITE_KURT_API_URL`
-  must both point at your real deployed API origin (HTTPS), not localhost.
 - No icons are bundled yet — Chrome shows its default placeholder; add a
   real `icons` set in `manifest.json` before a Chrome Web Store submission.
 - Not reviewed for a store listing (privacy policy, permissions

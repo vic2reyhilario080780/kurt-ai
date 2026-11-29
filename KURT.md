@@ -61,6 +61,16 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-11-29 — Staging configuration at release checks (Codex)
+- Ano: Pinalawak ang release CI para sa installed CLI at native catalog sa macOS, Windows at Linux, plus client builds at loopback TLS smoke test. May build-time HTTPS endpoint na ang mobile. Inayos ang Metro resolver at cache para tama ang shared API client at endpoint sa Android at iOS bundles. Iisa na ang source ng extension API URL at host permission, at relative ang popup assets.
+- Validation: 42 SaaS tests at real loopback HTTPS cookie/bearer signup, login, chat at logout gamit ang fixture provider. Na-build at na-check locally ang web, desktop frontend, extension package at parehong mobile JS bundles. Hosted CI at tunay na staging deployment pending.
+- Susunod: Pumili ng staging host at domain. Doon i-verify ang live providers at billing. Pending din ang native mobile purchase flow, store sandbox at device tests, signed desktop installers, at Chrome/Edge/Firefox runtime checks.
+
+## 2026-11-29 — Complex math routing at launch audit (Codex)
+- Ano: May advanced candidates na sa Auto para sa complex tasks, hiwalay na math review, at malinaw na payment fallback. Hinarang ang malformed tool replies at model-authored results, at inayos ang OpenRouter non-streaming JSON transport.
+- Validation: 640 Python tests passed, 30,000 installed catalog fixtures passed, at verified ang synthetic native Groq workflow at live OpenRouter/Codex/Claude/Gemini delegation. Na-build ang macOS desktop binary without installer. Sa bounded direct API comparison, tama ang Sonnet 5.5 calculus at geometry derivations. Hiwalay pa ang end-to-end Auto timing at cost.
+- Susunod: Private macOS CLI beta ang verified scope. Public release pending cross-platform installs, real connector checks, root CLI dependency advisory triage, at hosted billing validation.
+
 ## 2026-11-24 — Phase 4 (bahagi 2): IAP verification modules → Store.grant() (Claude Code)
 - Ano:
   - **`kurt/saas/iap_apple.py`**: Pure-local JWS (ES256 + x5c certificate chain) verification ng App Store Server transactions — walang network call. Ang Apple root CA ay HINDI naka-hardcode (hindi ko matitiyak na tama ang eksaktong bytes mula sa memorya para sa isang security-critical na anchor) — kailangang i-supply ito ng operator via `KURT_SAAS_APPLE_ROOT_CA_PATH`. Hinahayaan ng function signature (`trusted_root_der` bilang explicit parameter) na palitan ito ng synthetic root sa tests.

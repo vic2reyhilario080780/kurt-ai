@@ -52,13 +52,11 @@ npm run ios      # or: npm run android
 
 ### Reaching a local kurt/saas server from a simulator/emulator
 
-`App.tsx`'s `DEFAULT_BASE_URL` is `http://localhost:8099`, which only
-works for the **iOS Simulator** (it shares your Mac's network stack). The
-**Android Emulator** needs `http://10.0.2.2:8099` instead — `10.0.2.2` is
-the emulator's alias for the host machine. A **real device** needs your
-machine's LAN IP or a deployed HTTPS origin — `localhost` always means the
-device itself. Edit `DEFAULT_BASE_URL` in `App.tsx` accordingly for now
-(a proper `.env`/build-config split is future cleanup, not done yet).
+Local development defaults to `http://localhost:8099` on iOS and
+`http://10.0.2.2:8099` on Android. For a device or release build, set
+`KURT_MOBILE_API_URL` to your deployed HTTPS API origin before bundling.
+For example, `KURT_MOBILE_API_URL=https://api.staging.example npm start -- --reset-cache`.
+Pass the same variable to Xcode or Gradle when producing release bundles.
 
 ## Before shipping this anywhere real
 
