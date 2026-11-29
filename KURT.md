@@ -61,6 +61,59 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-11-30 — Calculus answer verification (Codex)
+- Tama ang sagot ni Kurt na `∫₀^∞ e⁻ˣ sin(x)/x dx = π/4`. Sa Feynman's trick, ang derivative ay `I′(a) = −1/(1+a²)` para sa `a > 0`.
+- Valid ang differentiation sa paligid ng `a₀ > 0` dahil dominated ang derivative ng integrable na `e^(−a₀x/2)`. Ang bound na `|I(a)| ≤ 1/a` ang nagbibigay ng zero limit sa infinity. Hiwalay na justification ang kailangan para kunin ang Dirichlet integral sa `a → 0⁺`.
+
+## 2026-11-30 — Docker staging API at one-command CLI (Codex)
+- Na-back up ang live SQLite database at nailipat ang Hetzner staging API sa Docker. Kasama sa image ang Python, Kurt, bundled catalog, at API dependencies. Ginagamit pa rin ang kasalukuyang database at server-side provider configuration.
+- Na-publish sa staging ang checksum-verified CLI wheel. Sinubukan ang fresh macOS install via pipx at Linux install; walang errors ang 30,000 bundled local fixtures sa macOS. Pumasa rin ang 16 portability tests, isolated Docker restart checks, at live HTTPS chat at conversation persistence.
+- Pending ang aktuwal na Windows install smoke at platform-specific optional runtimes.
+
+## 2026-11-30 — Shared CLI tool runtime sa hosted chat (Codex)
+- Ginagamit ng Hosted Auto ang CLI tool loop para maghanap at mag-load ng built-in prompt skills at maghanap at mag-inspect ng native workflow definitions.
+- Pumasa ang 52 hosted at SaaS tests. Sa Hetzner staging, nag-load ang chat API ng `copywriting` at nagbalik ng execution receipt kasama ng sagot mula sa Groq.
+- Susunod ang hosted workflow execution, custom skills, connectors, at paired Mac actions.
+
+## 2026-11-30 — Hosted image at video generation sa chat (Codex)
+- Ano: Nasa hosted shared conversation na ang Image at Video modes, kasama ang `/image` at `/video` commands. Fal FLUX Schnell at Kling ang gamit. Existing fal key ang nakalagay sa private server configuration. Nakadikit sa assistant message ang verified provider artifact at inline ang image o video player sa web.
+- Validation: 45 SaaS at 2 media transport tests passed. Pasado ang web, desktop frontend at extension builds at mobile type check. Sa Chrome staging, live image loaded, live 3-second video played, at parehong results bumalik pagkatapos mag-reload.
+- Susunod: Verify sa installed clients. Hosted skills/connectors at Mac pairing pending. Driver at UI updates live sa staging, local pa ang Git changes.
+
+## 2026-11-30 — Shared chat at terminal UI sa web (Codex)
+- Ano: Nagdagdag ng account-scoped hosted conversation para sa web, desktop, extension, mobile at `kurt cloud ask`. May `kurt cloud history` at stateless mode para sa one-off prompts. Hanggang 24 recent messages at 32 KiB ng text ang shared window. Inangkop sa web ang CLI block banner, monospace theme at terminal prompts.
+- Validation: 44 SaaS at 3 CLI account tests passed. Pasado ang web, desktop frontend, extension at mobile smoke checks. Pagkatapos ng private database backup, na-deploy sa staging. Sa actual Chrome test, nakita ang CLI message, naalala ang codeword sa web follow-up, naroon pa ang chat pagkatapos mag-reload, at nakita rin sa CLI history.
+- Susunod: Pending ang import ng lumang local history kung gusto ng user, hosted tools at skills, paired Mac agent, at installed-app verification. Live sa staging ang change. Local pa ang source changes sa Git.
+
+## 2026-11-30 — Kurt identity sa hosted chat (Codex)
+- Ano: Parehong Kurt system persona na ang ipinapasa sa hosted Groq at Auto answers. Ginagamit nito ang context ng kasalukuyang thread. Local sa Mac pa rin ang CLI SQLite history at personal settings.
+- Validation: 4 hosted gateway at 42 SaaS tests passed. Sa live staging, nagpakilala bilang Kurt at tama ang project name na ibinigay sa naunang message.
+
+## 2026-11-30 — Hosted Auto routing with OpenRouter (Codex)
+- Ano: Ginagamit na ng hosted text chat ang shared semantic selector sa limitadong Groq/OpenRouter model catalog. Inilipat ang authorized existing OpenRouter credential sa private staging configuration via SSH. Groq-only setup gumagana pa rin kung walang OpenRouter key.
+- Validation: 3 hosted Auto, 15 shared routing at 42 SaaS tests passed. Sa live hosted account, ordinaryong multiplication → Groq GPT-OSS 20B, at complex zeta integral → Sonnet 5.5 via OpenRouter. Parehong tama ang answers. Naka-test din ang Groq fallback sa synthetic payment rejection.
+- Susunod: Pending ang hosted skills, tool execution, connectors, proof-review pass at paired local agent. Tested code updates live sa staging, local pa ang source changes sa Git.
+
+## 2026-11-29 — Live Groq chat sa hosted staging (Codex)
+- Ano: Sa pahintulot ng user, ginamit ang existing Groq credential ng local Kurt para sa hosted staging. Direktang ipinasa via SSH sa private server configuration ng API service. Walang key sa repository o container image.
+- Validation: Healthy ang hosted API pagkatapos ng restart. Isang authenticated HTTPS web chat test ang nagbalik ng tamang `323` para sa `17 × 19` gamit ang Groq `openai/gpt-oss-20b`.
+- Susunod: Pending pa ang hosted Auto routing at ibang providers, connectors, at paired local agent. Ang isolated Docker test ay hiwalay pa sa live staging traffic.
+
+## 2026-11-29 — Shared hosted account sa CLI (Codex)
+- Ano: Idinagdag ang `kurt cloud login` at `kurt cloud logout` gamit ang existing hosted login API. Private at origin-bound ang saved CLI session. Patuloy na gumagana ang explicitly configured URL/token para sa operator-issued access.
+- Validation: 3 new CLI session tests at 42 SaaS tests passed. Sa live HTTPS staging, iisang synthetic tenant ang nakita ng web at CLI. Na-revoke ang CLI token sa logout habang gumagana pa rin ang web session.
+- Susunod: Ikabit ang authorized staging provider key para sa live replies. Pending pa ang hosted Auto/skills/connectors at paired local agent access.
+
+## 2026-11-29 — Isolated Docker test para sa hosted API (Codex)
+- Ano: Nagdagdag ng API Dockerfile at restart smoke probe. Na-build sa Falkenstein ang ARM64 image mula sa reviewed `9addff2` source archive at digest-pinned Python base. Ang test container ay non-root, read-only ang root filesystem, walang network o Docker socket, at may sariling test volume. Walang credentials na kasama sa build o test.
+- Validation: Pumasa ang HTTPS enforcement sa loopback proxy boundary, cookie signup, bearer login pagkatapos mag-restart, logout, at fixture chat. Healthy pa ang existing staging HTTPS service at hiwalay ang database nito.
+- Susunod: Gumamit ng dedicated runtime provider credential para sa live chat check. Bago ilipat ang staging traffic, i-verify ang proxy trust at backup/restore ng staging database.
+
+## 2026-11-29 — Hosted Kurt staging sa Falkenstein (Codex)
+- Ano: Na-provision ang Hetzner CAX11 na ARM64 at Ubuntu 26.04 LTS sa Default project sa approved na $7.59/buwan bago ang tax, kasama ang IPv4. Na-deploy ang web at SaaS API mula sa checkpoint `9addff2`, gamit ang Caddy HTTPS at systemd. Isang DNS-only A record ang idinagdag sa Cloudflare para sa `kurt-staging.vcoreapp.com`. Restricted ang staging access sa kasalukuyang operator network.
+- Validation: Sumagot ang Cloudflare DNS at valid ang HTTPS. Pumasa ang hosted web, health endpoint, cookie signup, bearer login, at session revocation. Na-bypass ng smoke test ang local negative DNS cache habang pinanatili ang certificate validation sa hostname.
+- Susunod: I-configure ang dedicated staging AI credential at i-verify ang live chat. Pending pa ang billing at store sandbox tests. Walang live payment o AI call na ginawa sa deploy.
+
 ## 2026-11-29 — Staging configuration at release checks (Codex)
 - Ano: Pinalawak ang release CI para sa installed CLI at native catalog sa macOS, Windows at Linux, plus client builds at loopback TLS smoke test. May build-time HTTPS endpoint na ang mobile. Inayos ang Metro resolver at cache para tama ang shared API client at endpoint sa Android at iOS bundles. Iisa na ang source ng extension API URL at host permission, at relative ang popup assets.
 - Validation: 42 SaaS tests at real loopback HTTPS cookie/bearer signup, login, chat at logout gamit ang fixture provider. Na-build at na-check locally ang web, desktop frontend, extension package at parehong mobile JS bundles. Hosted CI at tunay na staging deployment pending.
