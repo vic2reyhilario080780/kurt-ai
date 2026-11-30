@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-11-30 — Live world headlines sa Kurt Web (Codex)
+- Nagdagdag ng hosted `world_news` tool na kumukuha ng recent BBC World headlines at article links. Naka-deploy sa Hetzner staging.
+- Pumasa ang 52 hosted/SaaS tests. Sa Chrome, ang eksaktong prompt na “anong balita ngayun sa buong mundo” ay nagbalik ng HTTP 200, BBC links, at successful tool receipt.
+- Ang orihinal na `execution_unavailable` ay hindi na-reproduce. May sanitized provider HTTP status logging para sa susunod na failure.
+
 ## 2026-11-30 — Calculus answer verification (Codex)
 - Tama ang sagot ni Kurt na `∫₀^∞ e⁻ˣ sin(x)/x dx = π/4`. Sa Feynman's trick, ang derivative ay `I′(a) = −1/(1+a²)` para sa `a > 0`.
 - Valid ang differentiation sa paligid ng `a₀ > 0` dahil dominated ang derivative ng integrable na `e^(−a₀x/2)`. Ang bound na `|I(a)| ≤ 1/a` ang nagbibigay ng zero limit sa infinity. Hiwalay na justification ang kailangan para kunin ang Dirichlet integral sa `a → 0⁺`.

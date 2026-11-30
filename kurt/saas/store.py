@@ -1,11 +1,12 @@
 """Server-owned subscription grants, hashed device tokens and atomic quotas.
 
-SQLite is for a single control-plane host. No prompts, provider keys, datasets
-or model responses are stored here. Billing providers must update grants through
+SQLite is for a single control-plane host. Account conversations are scoped to
+their tenant. Provider keys and datasets are not stored here. Billing providers must update grants through
 an authenticated, verified integration; clients cannot change their own plan.
 """
 from contextlib import contextmanager
 import hashlib
+import json
 from pathlib import Path
 import secrets
 import sqlite3
@@ -46,6 +47,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, tenant TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS auth_counters(key TEXT, window TEXT, used INTEGER NOT NULL, PRIMARY KEY(key,window));
+            CREATE TABLE IF NOT EXISTS conversations(tenant TEXT PRIMARY KEY, messages TEXT NOT NULL);
             ''')
 
     @contextmanager
@@ -154,7 +156,12 @@ class Store:
             row = self._identity(db, token)
         return {k: row[k] for k in ("id", "plan", "active_until")}
 
-    def reserve(self, token, action):
+    def conversation(self, tenant):
+        with self.db() as db:
+            row = db.execute("SELECT messages FROM conversations WHERE tenant=?", (tenant,)).fetchone()
+        return json.loads(row["messages"]) if row else []
+
+    def reserve(self, token, action, *, shared=False):
         if action not in ("chat", "native"):
             raise Denied(403, "capability_not_allowed")
         now = time.time()
@@ -172,7 +179,7 @@ class Store:
                 db.execute("DELETE FROM counters WHERE window LIKE 'm:%' AND CAST(substr(window,3) AS INTEGER)<?", (int(now//60)-2,))
                 active = db.execute("SELECT COUNT(*) FROM leases WHERE tenant=?", (row["id"],)).fetchone()[0]
                 total = db.execute("SELECT COUNT(*) FROM leases").fetchone()[0]
-                if active >= limits["concurrent"] or total >= 16:
+                if active >= (1 if shared else limits["concurrent"]) or total >= 16:
                     raise Denied(429, "concurrency_limit")
                 windows = ((f"d:{int(now//86400)}", limits["daily"]), (f"m:{int(now//60)}", limits["minute"]))
                 for window, maximum in windows:
@@ -189,11 +196,20 @@ class Store:
                 raise
         return row["id"], lease
 
-    def finish(self, tenant, lease, status):
+    def finish(self, tenant, lease, status, *, conversation=None):
         if status not in ("completed", "failed"):
             raise ValueError("Invalid audit status")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if status == "completed" and conversation is not None:
+                active = db.execute("SELECT 1 FROM leases WHERE id=? AND tenant=? AND expires>?",
+                                    (lease, tenant, time.time())).fetchone()
+                if not active:
+                    raise Denied(409, "conversation_lease_expired")
+                db.execute(
+                    "INSERT INTO conversations VALUES(?,?) ON CONFLICT(tenant) DO UPDATE SET messages=excluded.messages",
+                    (tenant, json.dumps(conversation, ensure_ascii=False)),
+                )
             db.execute("DELETE FROM leases WHERE id=? AND tenant=?", (lease, tenant))
             db.execute("UPDATE audit SET status=? WHERE id=? AND tenant=?", (status, lease, tenant))
             db.commit()

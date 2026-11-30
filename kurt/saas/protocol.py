@@ -4,6 +4,8 @@ import re
 
 MAX_BODY = 512 * 1024
 MAX_OUTPUT = 512 * 1024
+MAX_CHAT_MESSAGES = 24
+MAX_CHAT_BYTES = 32768
 
 
 def decode(raw):
@@ -38,16 +40,32 @@ def native_request(value):
 
 
 def chat_request(value):
-    if set(value) != {"messages"} or not isinstance(value["messages"], list) or not 1 <= len(value["messages"]) <= 24:
+    if set(value) != {"messages"} or not isinstance(value["messages"], list) or not 1 <= len(value["messages"]) <= MAX_CHAT_MESSAGES:
         raise ValueError("Expected 1 to 24 messages only")
     total = 0
     for item in value["messages"]:
         if not isinstance(item, dict) or set(item) != {"role", "content"} or item["role"] not in ("user", "assistant") or not isinstance(item["content"], str):
             raise ValueError("Only text user/assistant messages are accepted")
         total += len(item["content"].encode())
-    if total > 32768:
+    if total > MAX_CHAT_BYTES:
         raise ValueError("Message content exceeds 32 KiB")
     return value
+
+
+def recent_chat(messages):
+    """Keep a bounded recent suffix of the account conversation."""
+    remaining = MAX_CHAT_BYTES
+    recent = []
+    for message in reversed(messages[-MAX_CHAT_MESSAGES:]):
+        size = len(message["content"].encode())
+        if size > remaining:
+            if not recent:
+                content = message["content"].encode()[:remaining].decode("utf-8", errors="ignore")
+                recent.append({**message, "content": content})
+            break
+        recent.append(message)
+        remaining -= size
+    return list(reversed(recent))
 
 
 def scrub(value, secrets=()):

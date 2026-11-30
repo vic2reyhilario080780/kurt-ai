@@ -26,9 +26,12 @@ export interface Tenant {
   active_until: number;
 }
 
+export type MediaKind = 'image' | 'video';
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  media?: { kind: MediaKind; url: string };
 }
 
 export class ApiError extends Error {
@@ -100,6 +103,11 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
       return result;
     },
     me: () => request<{ tenant: Tenant }>('/v1/me', { method: 'GET' }),
+    conversation: () => request<{ messages: ChatMessage[] }>('/v1/conversation'),
+    sendMessage: (prompt: string, kind?: MediaKind) =>
+      request<{ request_id: string; result: { model: string; content: string }; messages: ChatMessage[] }>(
+        '/v1/conversation', { method: 'POST', body: JSON.stringify({ prompt, kind }) },
+      ),
     chat: (messages: ChatMessage[]) =>
       request<{ request_id: string; result: { model: string; content: string } }>('/v1/chat', {
         method: 'POST',

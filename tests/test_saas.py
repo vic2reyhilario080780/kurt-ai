@@ -228,6 +228,61 @@ class AuthTests(unittest.IsolatedAsyncioTestCase):
         me = await self.client.get('/v1/me', headers={'Authorization': 'Bearer ' + token})
         self.assertEqual(me.status_code, 200)
 
+    async def test_cookie_and_bearer_share_conversation_but_other_account_cannot_read_it(self):
+        account = {"email": "shared@example.com", "password": "correct horse battery"}
+        signup = await self.client.post("/v1/signup", json=account)
+        browser = self._cookie_from(signup)
+        login = await self.client.post("/v1/login", json={**account, "client": "bearer"})
+        terminal = {"Authorization": "Bearer " + login.json()["token"]}
+        route = "/v1/conversation"
+        first = await self.client.post(route, json={"prompt": "From the CLI"}, headers=terminal)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual((await self.client.get(route, headers=browser)).json()["messages"], first.json()["messages"])
+        second = await self.client.post(route, json={"prompt": "From the web"}, headers=browser)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual([message["content"] for message in second.json()["messages"]],
+                         ["From the CLI", "From the CLI", "From the web", "From the web"])
+        other = await self.client.post("/v1/signup", json={**account, "email": "separate@example.com"})
+        self.assertEqual((await self.client.get(route, headers=self._cookie_from(other))).json(), {"messages": []})
+        self.assertEqual((await self.client.get(route, headers=terminal)).json(), {"messages": second.json()["messages"]})
+
+    async def test_shared_conversation_does_not_store_failed_requests(self):
+        from kurt.saas.gateway import ProviderUnavailable
+
+        class Unavailable:
+            async def chat(self, messages):
+                raise ProviderUnavailable("fixture provider unavailable")
+
+        self.app.gateway = Unavailable()
+        signup = await self.client.post("/v1/signup", json={
+            "email": "failed@example.com", "password": "correct horse battery",
+        })
+        browser = self._cookie_from(signup)
+        route = "/v1/conversation"
+        response = await self.client.post(route, json={"prompt": "Unsaved"}, headers=browser)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual((await self.client.get(route, headers=browser)).json(), {"messages": []})
+
+    async def test_generated_media_is_saved_and_followup_text_still_works(self):
+        class FixtureMedia:
+            async def generate(self, kind, prompt):
+                return {"content": prompt, "media": {"kind": kind, "url": "https://v3.fal.media/example"}}
+
+        self.app.media = FixtureMedia()
+        signup = await self.client.post("/v1/signup", json={
+            "email": "media@example.com", "password": "correct horse battery",
+        })
+        browser = self._cookie_from(signup)
+        route = "/v1/conversation"
+        for payload, kind in [({"prompt": "/image A landscape"}, "image"),
+                              ({"prompt": "A landscape", "kind": "video"}, "video")]:
+            result = (await self.client.post(route, json=payload, headers=browser)).raise_for_status().json()
+            self.assertEqual(result["messages"][-1]["media"]["kind"], kind)
+        response = await self.client.post(route, json={"prompt": "Continue"}, headers=browser)
+        self.assertEqual(response.raise_for_status().json()["result"]["content"], "Continue")
+        history = (await self.client.get(route, headers=browser)).json()["messages"]
+        self.assertEqual([m["media"]["kind"] for m in history if "media" in m], ["image", "video"])
+
     async def test_bearer_mode_login_returns_token_in_body_and_sets_no_cookie(self):
         await self.client.post('/v1/signup', json={'email': 'ext2@example.com', 'password': 'correct horse battery'})
         response = await self.client.post('/v1/login', json={'email': 'ext2@example.com', 'password': 'correct horse battery', 'client': 'bearer'})

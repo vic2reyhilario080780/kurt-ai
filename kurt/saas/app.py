@@ -11,8 +11,9 @@ import uuid
 
 from . import iap, iap_apple, iap_google, iap_huawei
 from .auth import hash_password, valid_email, valid_password, verify_password
-from .gateway import GroqGateway, ProviderUnavailable
-from .protocol import MAX_BODY, MAX_OUTPUT, chat_request, decode, native_request, scrub
+from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
+from .media import HostedMedia
+from .protocol import MAX_BODY, MAX_OUTPUT, chat_request, decode, native_request, recent_chat, scrub
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
 
@@ -23,7 +24,7 @@ SESSION_DAYS = 30
 
 
 class App:
-    def __init__(self, store, gateway=None, runner=None, require_https=True, allowed_origin=None, iap_config=None):
+    def __init__(self, store, gateway=None, runner=None, require_https=True, allowed_origin=None, iap_config=None, media=None):
         self.store, self.gateway, self.runner = store, gateway, runner
         self.require_https = require_https
         # Explicit single origin only (never "*") — required for
@@ -33,6 +34,7 @@ class App:
         #  "huawei": {"client_id": str, "client_secret": str}} — each key present only when that
         # provider is configured; see create_app()'s env vars and kurt/saas/iap_*.py.
         self.iap_config = iap_config or {}
+        self.media = media
         self._jobs = set()
 
     async def _read_json(self, receive, headers):
@@ -137,24 +139,63 @@ class App:
                     identity = self.store.identity(token)
                     if path == "/v1/me" and method == "GET":
                         status, result = 200, {"tenant":identity}
-                    elif path in ("/v1/chat", "/v1/native/run") and method == "POST":
+                    elif path == "/v1/conversation" and method == "GET":
+                        status, result = 200, {"messages": self.store.conversation(identity["id"])}
+                    elif path in ("/v1/chat", "/v1/conversation", "/v1/native/run") and method == "POST":
                         data = await self._read_json(receive, headers)
-                        action = "chat" if path == "/v1/chat" else "native"
+                        shared = path == "/v1/conversation"
+                        media_kind = None
+                        if shared:
+                            if not {"prompt"} <= set(data) <= {"prompt", "kind"} or not isinstance(data["prompt"], str) or not data["prompt"].strip():
+                                raise ValueError("Expected a text prompt")
+                            prompt = data["prompt"].strip()
+                            media_kind = data.get("kind")
+                            if "kind" not in data:
+                                command, _, remainder = prompt.partition(" ")
+                                if command in ("/image", "/video"):
+                                    media_kind, prompt = command[1:], remainder.strip()
+                            if media_kind is not None and (media_kind not in ("image", "video") or not prompt):
+                                raise ValueError("Expected image or video with a text prompt")
+                            data = {"messages": [{"role": "user", "content": prompt}]}
+                        action = "native" if path == "/v1/native/run" else "chat"
                         data = chat_request(data) if action == "chat" else native_request(data)
-                        if (action == "chat" and self.gateway is None) or (action == "native" and self.runner is None):
+                        if ((media_kind and self.media is None) or
+                                (action == "chat" and not media_kind and self.gateway is None) or
+                                (action == "native" and self.runner is None)):
                             raise Denied(503, "capability_unavailable")
-                        tenant, lease = self.store.reserve(token, action)
+                        tenant, lease = self.store.reserve(token, action, shared=shared)
                         async def execute():
                             outcome = "failed"
+                            conversation = None
                             try:
                                 if action == "chat":
-                                    response = await self.gateway.chat(scrub(data["messages"], (token,)))
+                                    messages = data["messages"]
+                                    if shared:
+                                        messages = recent_chat(self.store.conversation(tenant) + messages)
+                                    messages = scrub(messages, (token,))
+                                    if media_kind:
+                                        response = await self.media.generate(media_kind, messages[-1]["content"])
+                                    else:
+                                        response = await self.gateway.chat([
+                                            {"role": item["role"], "content": item["content"]} for item in messages
+                                        ])
+                                    if shared:
+                                        reply = response["content"]
+                                        if not isinstance(reply, str) or not reply.strip():
+                                            raise ProviderUnavailable("Hosted conversation reply is unavailable")
+                                        answer = {"role": "assistant", "content": scrub(reply, (token,))}
+                                        if media_kind:
+                                            answer["media"] = scrub(response["media"], (token,))
+                                        conversation = recent_chat(messages + [answer])
                                 else:
                                     response = await asyncio.to_thread(self.runner.run, data)
                                 outcome = "completed"
-                                return {"request_id":lease, "result":scrub(response, (token,))}
+                                result = {"request_id":lease, "result":scrub(response, (token,))}
+                                if conversation is not None:
+                                    result["messages"] = conversation
+                                return result
                             finally:
-                                self.store.finish(tenant, lease, outcome)
+                                self.store.finish(tenant, lease, outcome, conversation=conversation)
                         # A disconnected client cannot release its lease while the
                         # underlying native thread/container is still running.
                         task = asyncio.create_task(execute())
@@ -289,8 +330,13 @@ def create_app():
     if not root or not Path(root).is_absolute():
         raise RuntimeError("Set an absolute KURT_SAAS_STATE_DIR for the server")
     gateway = None
-    if os.environ.get("KURT_SAAS_GROQ_KEY"):
-        gateway = GroqGateway(os.environ["KURT_SAAS_GROQ_KEY"], os.environ.get("KURT_SAAS_MODEL", "openai/gpt-oss-20b"))
+    groq_key = os.environ.get("KURT_SAAS_GROQ_KEY")
+    openrouter_key = os.environ.get("KURT_SAAS_OPENROUTER_KEY")
+    groq_model = os.environ.get("KURT_SAAS_MODEL", "openai/gpt-oss-20b")
+    if openrouter_key:
+        gateway = HostedAutoGateway(groq_key, openrouter_key, groq_model)
+    elif groq_key:
+        gateway = GroqGateway(groq_key, groq_model)
     runner = None
     if os.environ.get("KURT_SAAS_WORKER_IMAGE"):
         runner = IsolatedRunner(os.environ["KURT_SAAS_WORKER_IMAGE"], os.environ.get("KURT_SAAS_DOCKER_SOCKET", "unix:///run/user/1000/docker.sock"))
@@ -306,7 +352,9 @@ def create_app():
     if allowed_origin and allowed_origin.rstrip("/") != allowed_origin:
         raise RuntimeError("KURT_SAAS_WEB_ORIGIN must not have a trailing slash")
     iap_config = _load_iap_config()
-    return App(Store(root), gateway, runner, require_https=require_https, allowed_origin=allowed_origin, iap_config=iap_config)
+    fal_key = os.environ.get("KURT_SAAS_FAL_KEY")
+    media = HostedMedia(fal_key) if fal_key else None
+    return App(Store(root), gateway, runner, require_https=require_https, allowed_origin=allowed_origin, iap_config=iap_config, media=media)
 
 
 def _load_iap_config():

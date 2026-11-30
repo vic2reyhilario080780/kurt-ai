@@ -99,7 +99,7 @@ def routing_context(messages):
     return result
 
 
-async def select_model(router, analysis, messages):
+async def select_model(router, analysis, messages, *, eligible_candidates=None):
     """One bounded decision; invalid/unavailable choices keep a usable planner.
 
     The selector cannot set endpoints, invoke tools, select media generators, or
@@ -108,7 +108,7 @@ async def select_model(router, analysis, messages):
     if not callable(getattr(router, '_has_key', None)):
         return analysis  # Non-provider adapters do not advertise availability.
     try:
-        pool = candidates(router)
+        pool = candidates(router) if eligible_candidates is None else eligible_candidates
     except (ValueError, TypeError, OSError):
         return replace(analysis, reason='Auto: model catalog unavailable; keeping planner.')
     needs_vision = any(isinstance(m.get('content'), list) and

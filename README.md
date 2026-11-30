@@ -27,6 +27,19 @@ kurt "gumawa ng TikTok script"    → Claude Haiku (best for writing)
 
 ### Install
 
+On macOS, Linux, or Windows with Python 3.11 and `pipx` already available,
+this command installs the staging Kurt CLI and its Python dependencies in
+an isolated environment. Use a network that can access Kurt staging.
+
+```sh
+pipx install --python 3.11 "https://kurt-staging.vcoreapp.com/downloads/8904a5287043/kurt_ai-2.3.0-py3-none-any.whl#sha256=8904a5287043da459b1f4ce475226f63c6cd59b91fb10f4b6b5edf53372e34b3"
+```
+
+Run `kurt cloud login --url https://kurt-staging.vcoreapp.com` once with your
+Kurt account. Cloud chat uses the same account and recent conversation as
+the web app. For local browser automation, voice, or desktop actions, use
+the optional setup below for the target OS.
+
 ```bash
 # Fresh source copy (Python 3.10+ required)
 git clone https://github.com/vic2reyhilario080780/kurt-ai.git

@@ -7,6 +7,15 @@ const defaultClient = createKurtClient({
   baseUrl: import.meta.env.VITE_KURT_API_URL ?? 'http://localhost:8099',
 });
 
+const banner = [
+  '██╗  ██╗██╗   ██╗██████╗ ████████╗',
+  '██║ ██╔╝██║   ██║██╔══██╗╚══██╔══╝',
+  '█████╔╝ ██║   ██║██████╔╝   ██║',
+  '██╔═██╗ ██║   ██║██╔══██╗   ██║',
+  '██║  ██╗╚██████╔╝██║  ██║   ██║',
+  '╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝   ╚═╝',
+].join('\n');
+
 /**
  * `client` is injectable so this exact component can be reused by the
  * browser extension (and, later, mobile) with a bearer-token client instead
@@ -29,29 +38,29 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
     return <p>Loading…</p>;
   }
 
-  if (!tenant) {
-    return (
-      <AuthForm
-        client={client}
-        onAuthenticated={(authenticatedTenant) => setTenant(authenticatedTenant)}
-      />
-    );
-  }
-
   return (
-    <Chat
-      client={client}
-      tenant={tenant}
-      onLogout={async () => {
-        try {
-          await client.logout();
-        } catch (error) {
-          // Logout failing server-side still clears local UI state; the
-          // cookie/token will simply expire on its own (SESSION_DAYS in app.py).
-          if (!(error instanceof ApiError)) throw error;
-        }
-        setTenant(null);
-      }}
-    />
+    <>
+      <header className="kurt-banner">
+        <pre aria-hidden="true">{banner}</pre>
+        <h1>Kurt</h1>
+        <p>Kinetic Unified Response Terminal</p>
+      </header>
+      {tenant ? (
+        <Chat
+          client={client}
+          tenant={tenant}
+          onLogout={async () => {
+            try {
+              await client.logout();
+            } catch (error) {
+              if (!(error instanceof ApiError)) throw error;
+            }
+            setTenant(null);
+          }}
+        />
+      ) : (
+        <AuthForm client={client} onAuthenticated={setTenant} />
+      )}
+    </>
   );
 }

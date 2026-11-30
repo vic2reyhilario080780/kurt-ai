@@ -1,0 +1,16 @@
+[Unit]
+Description=Kurt hosted API container
+Requires=docker.service
+After=docker.service
+Conflicts=kurt-api.service
+
+[Service]
+EnvironmentFile=/etc/kurt/container.env
+ExecStart=/usr/bin/docker run --rm --name kurt-api --network host --user ${KURT_CONTAINER_UID_GID} --env-file /etc/kurt/api.env --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=64m --mount type=bind,source=/var/lib/kurt-saas,target=/var/lib/kurt-saas --memory 512m --cpus 1 ${KURT_API_IMAGE} python -m uvicorn kurt.saas.app:create_app --factory --host 127.0.0.1 --port 8080 --proxy-headers --forwarded-allow-ips=127.0.0.1 --limit-concurrency 32 --timeout-keep-alive 5 --no-access-log
+ExecStop=/usr/bin/docker stop --time 30 kurt-api
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ApiError, ChatMessage, KurtClient, Tenant } from '../../web/src/api-client/client';
 
@@ -15,27 +15,36 @@ export default function ChatScreen({
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let current = true;
+    client.conversation()
+      .then(({ messages: history }) => { if (current) setMessages(history); })
+      .catch(() => { if (current) setError('Hindi ma-load ang shared conversation.'); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [client, tenant.id]);
 
   async function handleSend() {
     const text = draft.trim();
-    if (!text || sending) return;
-    // kurt/saas's /v1/chat is stateless (kurt/saas/protocol.py caps it at 24
-    // messages / 32 KiB) — resend the full visible history each turn, same
-    // contract web/src/Chat.tsx and the kurt cloud ask CLI command use.
+    if (!text || sending || loading) return;
     const next = [...messages, { role: 'user', content: text } as ChatMessage];
     setMessages(next);
     setDraft('');
     setError(null);
     setSending(true);
     try {
-      const response = await client.chat(next);
-      setMessages([...next, { role: 'assistant', content: response.result.content }]);
+      const response = await client.sendMessage(text);
+      setMessages(response.messages);
     } catch (err) {
       setError(
         err instanceof ApiError && err.code === 'capability_unavailable'
-          ? 'Walang naka-configure na Groq key sa server — local dev lang ito.'
+          ? 'Walang available na AI provider para sa hosted Kurt.'
           : 'May hindi inaasahang error.',
       );
+      setMessages(messages);
+      setDraft(text);
     } finally {
       setSending(false);
     }
@@ -67,12 +76,12 @@ export default function ChatScreen({
           placeholderTextColor="#666677"
           value={draft}
           onChangeText={setDraft}
-          editable={!sending}
+          editable={!sending && !loading}
         />
         <Pressable
-          style={[styles.sendButton, (sending || !draft.trim()) && styles.buttonDisabled]}
+          style={[styles.sendButton, (loading || sending || !draft.trim()) && styles.buttonDisabled]}
           onPress={handleSend}
-          disabled={sending || !draft.trim()}
+          disabled={loading || sending || !draft.trim()}
         >
           <Text style={styles.buttonText}>{sending ? '…' : 'Send'}</Text>
         </Pressable>

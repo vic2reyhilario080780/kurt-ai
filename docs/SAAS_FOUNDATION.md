@@ -29,7 +29,7 @@ flowchart LR
 
 ## Implemented behavior
 
-- `/v1/me`: the caller's subscription only. `/v1/chat`: bounded text messages to an allowlisted model, no remote tools, no history retention. `/v1/native/run`: explicit records and a native capability ID, executed in an approved image. `/health`: liveness only, not a production-readiness attestation.
+- `/v1/me`: the caller's subscription only. `/v1/chat`: stateless text chat to an allowlisted model. `/v1/conversation`: the caller's saved conversation and submission of a new prompt. This stores up to 24 recent messages and 32 KiB of text per account. Hosted Auto uses the shared CLI tool loop to list and load built-in prompt skills and inspect native workflow definitions. Successful skill loads appear in `result.tools`. `/v1/native/run`: explicit records and a native capability ID, executed in an approved image. `/health`: liveness only, not a production-readiness attestation.
 - Opaque 256-bit tokens are stored only as SHA-256 hashes. Tokens expire, tenant-wide revocation is immediate for new requests, and expired subscriptions cannot start jobs. Existing in-flight work may finish.
 - Server-side Starter/Pro quotas are 100/1,000 accepted work requests per UTC day, 10/30 per minute and 1/2 concurrent jobs. The host caps in-flight work at 16. These are prototype entitlement policies, not payment prices or monetary metering. Failed execution attempts consume quota. Invalid requests are bounded but require edge rate limiting before production.
 - Atomic SQLite transactions prevent concurrent quota races. Tenant-scoped leases and metadata-only audit events contain no prompts, records, replies, provider keys or plaintext device tokens. SQLite supports a single control-plane host here; this is not a distributed scheduler.
@@ -77,6 +77,41 @@ Verified by running exactly this sequence: `/health`, admin token issuance,
 and `kurt cloud status`/`ask` all behaved as documented against a real
 running process, not just the ASGI test transport.
 
+## Shared account in the CLI
+
+Use the email and password from the hosted web account:
+
+```sh
+kurt cloud login --url https://kurt-staging.vcoreapp.com
+kurt cloud status
+kurt cloud ask "Hello, Kurt"
+kurt cloud history
+kurt cloud logout
+```
+
+The CLI prompts for the password and saves a revocable bearer session bound to
+the same hosted origin. Logout revokes that CLI session. The web, desktop,
+mobile, and extension clients each keep their own session for the same account.
+The server supplies the provider credential for hosted replies.
+`KURT_CLOUD_URL` with `KURT_CLOUD_TOKEN` still supports operator-issued tokens.
+The web, desktop, and extension use the same terminal-style UI and account
+conversation. The mobile chat uses the same conversation. In the CLI,
+`kurt cloud ask` continues that conversation and `--stateless` sends a single
+message without writing to it. Local CLI chats remain on the device.
+
+Set `KURT_SAAS_OPENROUTER_KEY` privately on the server to enable the shared
+semantic selector for hosted text chat. The server chooses from its fixed
+Groq and OpenRouter catalog and reports the provider and model that answered.
+Without the OpenRouter credential, the existing Groq-only configuration
+continues to work. Device clients sign in to Kurt to use hosted chat.
+
+Set `KURT_SAAS_FAL_KEY` privately on the server for hosted image and video
+generation. Choose **Image** or **Video** in the web conversation, or send
+`/image <prompt>` or `/video <prompt>` from the shared CLI conversation.
+The server uses FLUX Schnell for images and a three-second silent Kling clip
+for video. It checks the provider result before attaching the media link to
+the account's conversation. The provider hosts the files and can expire links.
+
 ## Staging API smoke test
 
 With `.[saas]` installed and OpenSSL on PATH, run
@@ -89,6 +124,44 @@ Set `VITE_KURT_API_URL` when building the web, desktop, and extension clients
 for staging. Set `KURT_MOBILE_API_URL` when bundling the mobile client. For web
 cookie sessions, serve the web and API on the same site and set
 `KURT_SAAS_WEB_ORIGIN` if they use different origins.
+
+## Isolated Docker API smoke
+
+Build the API with `deploy/saas/Api.Dockerfile` from a reviewed checkout or
+source archive. Set `PYTHON_BASE` to the digest-qualified reference of a
+reviewed Python base image, using the same base for build and runtime stages.
+The Dockerfile-specific ignore file limits the API build context. The offline
+worker retains its own Dockerfile and context.
+
+```sh
+docker build --build-arg "PYTHON_BASE=$PYTHON_BASE" -f deploy/saas/Api.Dockerfile -t kurt-api:smoke .
+docker volume create kurt-api-smoke-state
+docker run -d --name kurt-api-smoke --network none --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=64m \
+  --mount type=volume,source=kurt-api-smoke-state,target=/var/lib/kurt-saas \
+  --memory 512m --cpus 1 kurt-api:smoke
+docker exec -i kurt-api-smoke python - signup < tools/verify_docker_api.py
+docker restart kurt-api-smoke
+docker exec -i kurt-api-smoke python - after-restart < tools/verify_docker_api.py
+```
+
+Use a fresh named volume for the synthetic account. The probe calls the API
+from inside the container and verifies HTTPS enforcement, login after restart,
+session revocation, and an in-process chat fixture. A separate deployment
+check is required before switching the reverse proxy. Back up the current
+database, configure only the intended proxy address as trusted, and verify
+live chat using a private runtime credential.
+
+The Hetzner staging API uses `deploy/saas/kurt-api-container.service` on
+Linux with Docker. Set `KURT_API_IMAGE` to the built image and
+`KURT_CONTAINER_UID_GID` to the numeric owner of `/var/lib/kurt-saas` in
+`/etc/kurt/container.env`. The container includes Python, the Kurt package,
+its bundled catalog, and the declared API libraries. It reads provider
+settings at runtime from `/etc/kurt/api.env` and binds the existing data
+directory so accounts and conversations survive replacement. Caddy still
+terminates TLS and proxies to loopback. Keep the former service available
+for rollback and run only one API instance against the live database.
 
 ## Provisioning outline — operator only
 

@@ -46,8 +46,8 @@ export default function AuthForm({
 
   return (
     <div className="kurt-card">
-      <h1>Kurt</h1>
-      <p>{mode === 'login' ? 'Mag-login para magpatuloy.' : 'Gumawa ng bagong account (trial plan).'}</p>
+      <h2>{mode === 'login' ? 'Mag-login' : 'Gumawa ng account'}</h2>
+      {mode === 'signup' && <p>Trial plan</p>}
       {error && <div className="kurt-error">{error}</div>}
       <form onSubmit={handleSubmit}>
         <input

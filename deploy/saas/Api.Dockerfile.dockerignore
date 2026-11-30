@@ -1,0 +1,18 @@
+# The API context uses an allowlist distinct from the offline worker.
+**
+!README.md
+!pyproject.toml
+!kurt/
+kurt/**
+!kurt/**/
+!kurt/**/*.py
+!kurt/**/*.json
+!kurt/**/*.json.gz
+!kurt/persona/system_instructions.md
+# Defensive exclusions for recognized private paths and credential files.
+**/.*/**
+**/.env*
+**/*.env
+**/*.kurt-token
+**/*credentials*
+**/control.db*

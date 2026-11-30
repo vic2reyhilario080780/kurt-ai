@@ -14,8 +14,9 @@ body {
 
 #root {
   width: 100%;
-  max-width: 640px;
+  max-width: 880px;
   padding: 24px;
+  box-sizing: border-box;
 }
 
 .kurt-card {
@@ -67,23 +68,6 @@ body {
   overflow-y: auto;
 }
 
-.kurt-message {
-  padding: 10px 14px;
-  border-radius: 10px;
-  max-width: 85%;
-  white-space: pre-wrap;
-}
-
-.kurt-message.user {
-  align-self: flex-end;
-  background: #6c5ce7;
-}
-
-.kurt-message.assistant {
-  align-self: flex-start;
-  background: #2a2a35;
-}
-
 .kurt-topbar {
   display: flex;
   justify-content: space-between;
@@ -99,4 +83,117 @@ body {
   text-decoration: underline;
   padding: 0;
   font-size: inherit;
+}
+
+.kurt-banner,
+.kurt-terminal {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  border: 1px solid #6f58b1;
+  background: #121019;
+}
+
+.kurt-banner {
+  padding: 16px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+}
+
+.kurt-banner h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.kurt-banner pre {
+  font: 700 clamp(7px, 2.5vw, 17px)/1.05 ui-monospace, monospace;
+  margin: 0;
+  color: #c1a0ff;
+}
+
+.kurt-banner p {
+  margin: 10px 0 0;
+  color: #b8adce;
+  font-size: .82rem;
+}
+
+.kurt-terminal .kurt-topbar,
+.kurt-terminal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kurt-terminal .kurt-topbar {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #3b2c55;
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+
+.kurt-terminal-message {
+  display: grid;
+  grid-template-columns: minmax(52px, auto) 1fr;
+  gap: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kurt-terminal-message strong,
+.kurt-terminal-input label {
+  color: #bca1ff;
+}
+
+.kurt-terminal-message.assistant strong {
+  color: #85e2c6;
+}
+
+.kurt-terminal-input {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.kurt-terminal-input .kurt-field {
+  font: inherit;
+  min-width: 0;
+  margin: 0;
+}
+
+.kurt-terminal-input .kurt-button {
+  width: auto;
+}
+
+.kurt-media {
+  display: block;
+  max-width: 100%;
+  max-height: 380px;
+  margin-top: 8px;
+  border-radius: 8px;
+}
+
+.kurt-mode {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: .85rem;
+}
+
+.kurt-mode select {
+  padding: 4px 8px;
+  color: inherit;
+  background: #1a1a22;
+  border: 1px solid #6f58b1;
+  border-radius: 4px;
+}
+
+@media (max-width: 420px) {
+  #root,
+  .kurt-card {
+    padding: 12px;
+  }
 }
