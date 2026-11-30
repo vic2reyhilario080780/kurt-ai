@@ -26,6 +26,23 @@ export interface Tenant {
   active_until: number;
 }
 
+export interface Device {
+  id: string;
+  label: string;
+  created: number;
+  last_seen: number | null;
+}
+
+export interface DeviceAction {
+  id: string;
+  device_id: string;
+  task: string;
+  status: 'pending' | 'running' | 'done' | 'error';
+  result: { content?: string; error?: string } | null;
+  created: number;
+  updated: number;
+}
+
 export type MediaKind = 'image' | 'video';
 
 export interface ChatMessage {
@@ -113,6 +130,16 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
         method: 'POST',
         body: JSON.stringify({ messages }),
       }),
+    requestPairingCode: () => request<{ code: string }>('/v1/devices/pair-code', { method: 'POST' }),
+    listDevices: () => request<{ devices: Device[] }>('/v1/devices'),
+    unpairDevice: (deviceId: string) =>
+      request<{ status: string }>(`/v1/devices/${deviceId}`, { method: 'DELETE' }),
+    sendDeviceAction: (deviceId: string, task: string) =>
+      request<{ action_id: string }>(`/v1/devices/${deviceId}/actions`, {
+        method: 'POST', body: JSON.stringify({ task }),
+      }),
+    pollDeviceAction: (actionId: string) =>
+      request<{ action: DeviceAction }>(`/v1/devices/actions/${actionId}`),
   };
 }
 

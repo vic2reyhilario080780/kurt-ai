@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { ApiError, ChatMessage, KurtClient, MediaKind, Tenant } from './api-client/client';
+import Devices from './Devices';
 
 export default function Chat({
   client,
@@ -17,6 +18,7 @@ export default function Chat({
   const [loading, setLoading] = useState(true);
   const [model, setModel] = useState('');
   const [mode, setMode] = useState<'chat' | MediaKind>('chat');
+  const [showDevices, setShowDevices] = useState(false);
   const chatLog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -82,9 +84,13 @@ export default function Chat({
         <span>Auto · {tenant.plan}{model ? ` · ${model}` : ''}</span>
         <div className="kurt-terminal-actions">
           <button type="button" className="kurt-link-button" disabled={sending || loading} onClick={refresh}>Refresh chat</button>
+          <button type="button" className="kurt-link-button" onClick={() => setShowDevices((prev) => !prev)}>
+            {showDevices ? 'Itago ang devices' : 'Devices'}
+          </button>
           <button type="button" className="kurt-link-button" onClick={onLogout}>Log out</button>
         </div>
       </div>
+      {showDevices && <Devices client={client} />}
       <div className="kurt-messages" role="log" ref={chatLog}>
         {loading && <p role="status">Loading conversation…</p>}
         {messages.map((message, index) => (

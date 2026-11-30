@@ -171,3 +171,49 @@ def register_commands(app):
             from kurt.capabilities.engine import load_rows
             return from_env().request("/v1/native/run", {"capability_id":capability_id,"rows":load_rows(input_path)})
         emit(request)
+
+    @cloud.command("pair")
+    def pair(code: str, url: str = typer.Option(None, "--url"), label: str = typer.Option(None, "--label")):
+        """Pair this machine with a code shown on Kurt Web, so Web can dispatch
+        a small, restricted set of actions (open an app/URL) to run here via
+        `kurt cloud listen`. No separate login is required -- the code is the
+        proof of account ownership."""
+        from . import device_agent
+        def request():
+            import platform
+            origin = cloud_origin(url or os.environ.get("KURT_CLOUD_URL") or typer.prompt("Kurt HTTPS URL"))
+            device_label = label or f"CLI on {platform.node() or 'this device'}"
+            data = _request_json(origin, "/v1/devices/pair", {"code": code, "label": device_label})
+            device_agent.save_device_session(origin, data["device_id"], data["token"])
+            return {"status": "paired", "device_id": data["device_id"], "label": device_label}
+        emit(request)
+
+    @cloud.command("listen")
+    def listen():
+        """Wait for actions dispatched from Kurt Web to this paired device
+        and run each one (open_application/open_browser_url only). Ctrl+C
+        to stop; run `kurt cloud pair <code>` first if not yet paired."""
+        from kurt.utils.env_loader import load_env
+        from . import device_agent
+        load_env()  # Local provider keys (Groq/OpenRouter) for the restricted executor.
+        try:
+            url, token = device_agent.load_device_session()
+        except (OSError, ValueError):
+            typer.echo("Not paired on this device. Run: kurt cloud pair <code>", err=True)
+            raise typer.Exit(1)
+        def on_event(status, action, result=None):
+            if status == "received":
+                typer.echo(f"-> {action['task']}")
+            else:
+                typer.echo(f"<- {status}: {json.dumps(result, ensure_ascii=False)}")
+        typer.echo("Listening for actions from Kurt Web. Ctrl+C to stop.")
+        try:
+            device_agent.listen(url, token, on_event=on_event)
+        except KeyboardInterrupt:
+            typer.echo("\nStopped.")
+        except CloudRequestError as exc:
+            if exc.status == 401:
+                typer.echo("Device session is no longer valid. Pair again: kurt cloud pair <code>", err=True)
+            else:
+                typer.echo(str(exc), err=True)
+            raise typer.Exit(1)

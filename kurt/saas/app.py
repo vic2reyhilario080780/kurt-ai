@@ -7,15 +7,19 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import time
 import uuid
 
 from . import iap, iap_apple, iap_google, iap_huawei
 from .auth import hash_password, valid_email, valid_password, verify_password
 from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
-from .protocol import MAX_BODY, MAX_OUTPUT, chat_request, decode, native_request, recent_chat, scrub
+from .protocol import (MAX_BODY, MAX_OUTPUT, chat_request, decode, device_action_request,
+                        native_request, pair_request, recent_chat, scrub)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
+
+DEVICE_POLL_SECONDS = 25
 
 IAP_ERRORS = (iap.IAPVerificationError, iap_apple.IAPVerificationError, iap_google.IAPVerificationError, iap_huawei.IAPVerificationError)
 
@@ -101,7 +105,7 @@ class App:
                     # allow; otherwise behave like any other unknown route.
                     if not cors_headers:
                         raise Denied(404, "not_found")
-                    cors_headers.append((b"access-control-allow-methods", b"GET, POST, OPTIONS"))
+                    cors_headers.append((b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"))
                     cors_headers.append((b"access-control-allow-headers", b"authorization, content-type"))
                     status, result = 204, None
                 elif path == "/v1/signup" and method == "POST":
@@ -131,6 +135,14 @@ class App:
                         self.store.revoke_token(existing)
                     set_cookie = _session_cookie("", 0)
                     status, result = 200, {"status": "logged_out"}
+                elif path == "/v1/devices/pair" and method == "POST":
+                    # No tenant token yet — the one-time code IS the proof of
+                    # ownership, same spirit as an OAuth device-flow exchange.
+                    self.store.check_rate_limit("pair:" + _client_ip(scope), 300, 20)
+                    data = pair_request(await self._read_json(receive, headers))
+                    tenant = self.store.consume_pairing_code(data["code"])
+                    device_id, device_token = self.store.register_device(tenant, data["label"])
+                    status, result = 200, {"device_id": device_id, "token": device_token}
                 else:
                     token = _extract_token(headers)
                     if not token:
@@ -220,6 +232,46 @@ class App:
                         plan, days = iap.plan_for_product(product_id)
                         self.store.grant(plan, days, tenant=identity["id"])
                         status, result = 200, {"tenant": self.store.identity(token)}
+
+                    elif path == "/v1/devices" and method == "GET":
+                        status, result = 200, {"devices": self.store.list_devices(identity["id"])}
+
+                    elif path == "/v1/devices/pair-code" and method == "POST":
+                        status, result = 200, {"code": self.store.create_pairing_code(identity["id"])}
+
+                    elif path == "/v1/devices/poll" and method == "GET":
+                        device = self.store.device_identity(token)
+                        claimed = self.store.claim_pending_action(device["device_id"])
+                        deadline = time.monotonic() + DEVICE_POLL_SECONDS
+                        while claimed is None and time.monotonic() < deadline:
+                            await asyncio.sleep(1)
+                            claimed = self.store.claim_pending_action(device["device_id"])
+                        status, result = 200, {"action": claimed}
+
+                    elif path.startswith("/v1/devices/actions/") and path.endswith("/result") and method == "POST":
+                        device = self.store.device_identity(token)
+                        action_id = path[len("/v1/devices/actions/"):-len("/result")]
+                        data = await self._read_json(receive, headers)
+                        if set(data) != {"status", "result"} or data["status"] not in ("done", "error"):
+                            raise Denied(400, "invalid_action_result")
+                        self.store.record_action_result(device["device_id"], action_id, data["status"],
+                                                         scrub(data["result"], (token,)))
+                        status, result = 200, {"status": "recorded"}
+
+                    elif path.startswith("/v1/devices/actions/") and method == "GET":
+                        action_id = path[len("/v1/devices/actions/"):]
+                        status, result = 200, {"action": self.store.get_action(identity["id"], action_id)}
+
+                    elif path.startswith("/v1/devices/") and path.endswith("/actions") and method == "POST":
+                        device_id = path[len("/v1/devices/"):-len("/actions")]
+                        data = device_action_request(await self._read_json(receive, headers))
+                        action_id = self.store.enqueue_action(identity["id"], device_id, data["task"])
+                        status, result = 200, {"action_id": action_id}
+
+                    elif path.startswith("/v1/devices/") and method == "DELETE" and "/" not in path[len("/v1/devices/"):]:
+                        device_id = path[len("/v1/devices/"):]
+                        self.store.revoke_device(identity["id"], device_id)
+                        status, result = 200, {"status": "revoked"}
 
                     else:
                         raise Denied(404, "not_found")

@@ -52,6 +52,29 @@ def chat_request(value):
     return value
 
 
+MAX_DEVICE_TASK_BYTES = 2000
+
+
+def pair_request(value):
+    if set(value) != {"code", "label"}:
+        raise ValueError("Expected code and label only")
+    code, label = value["code"], value["label"]
+    if not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
+        raise ValueError("Invalid pairing code")
+    if not isinstance(label, str) or not 1 <= len(label.encode()) <= 80:
+        raise ValueError("Invalid device label")
+    return {"code": code, "label": label}
+
+
+def device_action_request(value):
+    if set(value) != {"task"} or not isinstance(value["task"], str):
+        raise ValueError("Expected a text task only")
+    task = value["task"].strip()
+    if not 1 <= len(task.encode()) <= MAX_DEVICE_TASK_BYTES:
+        raise ValueError("Task must be 1 to 2000 bytes")
+    return {"task": task}
+
+
 def recent_chat(messages):
     """Keep a bounded recent suffix of the account conversation."""
     remaining = MAX_CHAT_BYTES

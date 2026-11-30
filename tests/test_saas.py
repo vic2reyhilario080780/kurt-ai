@@ -72,6 +72,80 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(denied.exception.status,403)
 
 
+class DevicePairingStoreTests(unittest.TestCase):
+    """Store-level coverage for the Web<->CLI device-pairing primitives."""
+
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store=Store(self.tmp.name)
+        self.tenant,self.token=self.store.grant('starter')
+
+    def test_pairing_code_is_single_use_and_format_checked(self):
+        code=self.store.create_pairing_code(self.tenant)
+        self.assertRegex(code,r'^\d{6}$')
+        self.assertEqual(self.store.consume_pairing_code(code),self.tenant)
+        with self.assertRaises(Denied) as denied: self.store.consume_pairing_code(code)
+        self.assertEqual(denied.exception.code,'invalid_pair_code')
+        with self.assertRaises(Denied): self.store.consume_pairing_code('abc123')
+        with self.assertRaises(Denied): self.store.consume_pairing_code('1234567')
+
+    def test_pairing_code_expires(self):
+        code=self.store.create_pairing_code(self.tenant,ttl_seconds=0)
+        with self.store.db() as db: db.execute("UPDATE pairing_codes SET expires=0 WHERE code=?",(code,))
+        with self.assertRaises(Denied) as denied: self.store.consume_pairing_code(code)
+        self.assertEqual(denied.exception.code,'invalid_pair_code')
+
+    def test_register_device_mints_scoped_token_and_lists_it(self):
+        device_id,token=self.store.register_device(self.tenant,'CLI on test-host')
+        self.assertTrue(token.startswith('kurt_live_'))
+        identity=self.store.device_identity(token)
+        self.assertEqual(identity['device_id'],device_id)
+        self.assertEqual(identity['id'],self.tenant)
+        devices=self.store.list_devices(self.tenant)
+        self.assertEqual([d['id'] for d in devices],[device_id])
+        self.assertEqual(devices[0]['label'],'CLI on test-host')
+        # A plain tenant token is not device-scoped.
+        with self.assertRaises(Denied): self.store.device_identity(self.token)
+
+    def test_revoke_device_kills_only_that_devices_token(self):
+        device_id,token=self.store.register_device(self.tenant,'laptop')
+        other_device,other_token=self.store.register_device(self.tenant,'phone')
+        self.store.revoke_device(self.tenant,device_id)
+        with self.assertRaises(Denied): self.store.device_identity(token)
+        self.store.device_identity(other_token)  # still valid
+        self.assertEqual([d['id'] for d in self.store.list_devices(self.tenant)],[other_device])
+        with self.assertRaises(Denied) as denied: self.store.revoke_device(self.tenant,device_id)
+        self.assertEqual(denied.exception.code,'device_not_found')
+
+    def test_action_enqueue_claim_result_round_trip(self):
+        device_id,_=self.store.register_device(self.tenant,'laptop')
+        action_id=self.store.enqueue_action(self.tenant,device_id,'open Notes')
+        with self.assertRaises(Denied) as denied: self.store.enqueue_action(self.tenant,device_id,'open Safari')
+        self.assertEqual(denied.exception.code,'device_busy')
+        claimed=self.store.claim_pending_action(device_id)
+        self.assertEqual(claimed,{'id':action_id,'task':'open Notes'})
+        self.assertIsNone(self.store.claim_pending_action(device_id))  # already running, not pending
+        self.store.record_action_result(device_id,action_id,'done',{'content':'opened'})
+        action=self.store.get_action(self.tenant,action_id)
+        self.assertEqual(action['status'],'done')
+        self.assertEqual(action['result'],{'content':'opened'})
+        # The slot is free again once the action is no longer pending/running.
+        self.store.enqueue_action(self.tenant,device_id,'open Safari')
+
+    def test_result_requires_the_owning_device_and_a_running_action(self):
+        device_id,_=self.store.register_device(self.tenant,'laptop')
+        action_id=self.store.enqueue_action(self.tenant,device_id,'open Notes')
+        other_device,_=self.store.register_device(self.tenant,'phone')
+        with self.assertRaises(Denied) as denied:
+            self.store.record_action_result(other_device,action_id,'done',{'content':'x'})
+        self.assertEqual(denied.exception.code,'action_not_found')  # still pending, not claimed
+        self.store.claim_pending_action(device_id)
+        with self.assertRaises(Denied):
+            self.store.record_action_result(other_device,action_id,'done',{'content':'x'})
+        with self.assertRaises(Denied):
+            self.store.get_action('not-the-tenant',action_id)
+
+
 class FakeGateway:
     async def chat(self,messages): return {'content':messages[-1]['content']}
 
@@ -354,6 +428,91 @@ class AuthTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(Store, 'check_rate_limit', side_effect=Denied(429, 'rate_limited')):
             response = await self.client.post('/v1/signup', json={'email': 'limited@example.com', 'password': 'correct horse battery'})
         self.assertEqual(response.status_code, 429)
+
+
+class DeviceAPITests(unittest.IsolatedAsyncioTestCase):
+    """Route-level coverage for Web<->CLI device pairing: pair-code issuance,
+    the unauthenticated code-exchange, and the long-poll dispatch/result
+    round trip, mirroring APITests'/AuthTests' App+ASGITransport pattern."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.tenant, self.token = self.store.grant('starter')
+        self.app = App(self.store, FakeGateway())
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+
+    def auth(self, token=None): return {'Authorization': 'Bearer ' + (token or self.token)}
+
+    async def _pair(self, label='CLI on test-host'):
+        code = self.store.create_pairing_code(self.tenant)
+        response = await self.client.post('/v1/devices/pair', json={'code': code, 'label': label})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        return body['device_id'], body['token']
+
+    async def test_pair_code_requires_tenant_auth_and_exchange_is_single_use(self):
+        no_auth = await self.client.post('/v1/devices/pair-code')
+        self.assertEqual(no_auth.status_code, 401)
+        issued = await self.client.post('/v1/devices/pair-code', headers=self.auth())
+        self.assertEqual(issued.status_code, 200)
+        code = issued.json()['code']
+        self.assertRegex(code, r'^\d{6}$')
+        first = await self.client.post('/v1/devices/pair', json={'code': code, 'label': 'laptop'})
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()['token'].startswith('kurt_live_'))
+        second = await self.client.post('/v1/devices/pair', json={'code': code, 'label': 'laptop'})
+        self.assertEqual(second.status_code, 400)
+
+    async def test_pair_rejects_malformed_payloads(self):
+        for payload in ({'code': '123456'}, {'code': 'abcdef', 'label': 'x'}, {'code': '123456', 'label': ''}):
+            response = await self.client.post('/v1/devices/pair', json=payload)
+            self.assertEqual(response.status_code, 400)
+
+    async def test_list_and_unpair_device(self):
+        device_id, device_token = await self._pair()
+        listed = await self.client.get('/v1/devices', headers=self.auth())
+        self.assertEqual([d['id'] for d in listed.json()['devices']], [device_id])
+        unpaired = await self.client.delete('/v1/devices/' + device_id, headers=self.auth())
+        self.assertEqual(unpaired.status_code, 200)
+        self.assertEqual((await self.client.get('/v1/devices', headers=self.auth())).json()['devices'], [])
+        still_using_it = await self.client.get('/v1/devices/poll', headers=self.auth(device_token))
+        self.assertEqual(still_using_it.status_code, 401)
+
+    async def test_action_dispatch_poll_and_result_round_trip(self):
+        device_id, device_token = await self._pair()
+        enqueue = await self.client.post(f'/v1/devices/{device_id}/actions', headers=self.auth(), json={'task': 'open Notes'})
+        self.assertEqual(enqueue.status_code, 200)
+        action_id = enqueue.json()['action_id']
+        busy = await self.client.post(f'/v1/devices/{device_id}/actions', headers=self.auth(), json={'task': 'open Safari'})
+        self.assertEqual(busy.status_code, 409)
+        # The action is already pending, so claim_pending_action resolves on
+        # the very first check inside the route -- no 25s wait in this test.
+        polled = await self.client.get('/v1/devices/poll', headers=self.auth(device_token))
+        self.assertEqual(polled.status_code, 200)
+        self.assertEqual(polled.json()['action'], {'id': action_id, 'task': 'open Notes'})
+        reported = await self.client.post(f'/v1/devices/actions/{action_id}/result', headers=self.auth(device_token),
+                                          json={'status': 'done', 'result': {'content': 'opened'}})
+        self.assertEqual(reported.status_code, 200)
+        status = await self.client.get(f'/v1/devices/actions/{action_id}', headers=self.auth())
+        self.assertEqual(status.json()['action']['status'], 'done')
+        self.assertEqual(status.json()['action']['result'], {'content': 'opened'})
+        # A different tenant's token can never see this action or this device's queue.
+        _, other_token = self.store.grant('starter')
+        self.assertEqual((await self.client.get(f'/v1/devices/actions/{action_id}', headers=self.auth(other_token))).status_code, 404)
+
+    async def test_result_requires_a_device_token_not_a_tenant_token(self):
+        device_id, _ = await self._pair()
+        await self.client.post(f'/v1/devices/{device_id}/actions', headers=self.auth(), json={'task': 'open Notes'})
+        polled = await self.client.get('/v1/devices/poll', headers=self.auth())  # tenant token, not device token
+        self.assertEqual(polled.status_code, 401)
+
+    async def test_preflight_allows_delete_for_unpair(self):
+        app = App(self.store, FakeGateway(), allowed_origin='https://app.example')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://test') as client:
+            response = await client.options('/v1/devices/x', headers={'Origin': 'https://app.example'})
+        self.assertIn('DELETE', response.headers['access-control-allow-methods'])
 
 
 class StoreAuthTests(unittest.TestCase):

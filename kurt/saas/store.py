@@ -48,7 +48,14 @@ class Store:
             CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, tenant TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS auth_counters(key TEXT, window TEXT, used INTEGER NOT NULL, PRIMARY KEY(key,window));
             CREATE TABLE IF NOT EXISTS conversations(tenant TEXT PRIMARY KEY, messages TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, label TEXT NOT NULL, created REAL NOT NULL, last_seen REAL, revoked INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS device_actions(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, device_id TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL, result TEXT, created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS pairing_codes(code TEXT PRIMARY KEY, tenant TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
             ''')
+            try:
+                db.execute("ALTER TABLE tokens ADD COLUMN device_id TEXT")
+            except sqlite3.OperationalError:
+                pass  # Column already added by an earlier run.
 
     @contextmanager
     def db(self):
@@ -195,6 +202,156 @@ class Store:
                 db.rollback()
                 raise
         return row["id"], lease
+
+    def create_pairing_code(self, tenant, ttl_seconds=120):
+        """One-time, short-lived code a user types into `kurt cloud pair` to
+        prove they also control the CLI session, without a second login."""
+        now = time.time()
+        with self.db() as db:
+            db.execute("DELETE FROM pairing_codes WHERE expires<=?", (now,))
+            for _ in range(5):
+                code = f"{secrets.randbelow(1_000_000):06d}"
+                try:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("INSERT INTO pairing_codes VALUES(?,?,?,?,0)", (code, tenant, now, now + ttl_seconds))
+                    db.commit()
+                    return code
+                except sqlite3.IntegrityError:
+                    db.rollback()
+            raise Denied(500, "pair_code_unavailable")
+
+    def consume_pairing_code(self, code):
+        """Single-use exchange: a valid code proves tenant ownership and is
+        immediately burned, same spirit as an OAuth device-flow code."""
+        if not isinstance(code, str) or not code.isdigit() or len(code) != 6:
+            raise Denied(400, "invalid_pair_code")
+        now = time.time()
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT tenant, expires, consumed FROM pairing_codes WHERE code=?", (code,)).fetchone()
+            if row is None or row["consumed"] or row["expires"] <= now:
+                db.rollback()
+                raise Denied(400, "invalid_pair_code")
+            db.execute("UPDATE pairing_codes SET consumed=1 WHERE code=?", (code,))
+            db.commit()
+        return row["tenant"]
+
+    def register_device(self, tenant, label, days=30):
+        """Mint a device-scoped token (same kurt_live_/hash shape as
+        issue_token) tied to a new `devices` row via tokens.device_id."""
+        if not isinstance(label, str) or not 1 <= len(label) <= 80:
+            raise ValueError("Invalid device label")
+        now = time.time()
+        with self.db() as db:
+            row = db.execute("SELECT active_until FROM tenants WHERE id=?", (tenant,)).fetchone()
+            if row is None:
+                raise Denied(401, "invalid_token")
+            expires = min(now + days * 86400, row["active_until"])
+            if expires <= now:
+                raise Denied(403, "subscription_inactive")
+            device_id = str(uuid.uuid4())
+            token = "kurt_live_" + secrets.token_urlsafe(32)
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO devices VALUES(?,?,?,?,?,0)", (device_id, tenant, label, now, now))
+            db.execute("INSERT INTO tokens(hash,tenant,expires,device_id) VALUES(?,?,?,?)",
+                       (self.digest(token), tenant, expires, device_id))
+            db.commit()
+        return device_id, token
+
+    def list_devices(self, tenant):
+        with self.db() as db:
+            rows = db.execute(
+                "SELECT id, label, created, last_seen FROM devices WHERE tenant=? AND revoked=0 ORDER BY created",
+                (tenant,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def revoke_device(self, tenant, device_id):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT 1 FROM devices WHERE id=? AND tenant=? AND revoked=0", (device_id, tenant)).fetchone()
+            if row is None:
+                db.rollback()
+                raise Denied(404, "device_not_found")
+            db.execute("UPDATE devices SET revoked=1 WHERE id=?", (device_id,))
+            db.execute("UPDATE tokens SET revoked=1 WHERE device_id=?", (device_id,))
+            db.commit()
+
+    def device_identity(self, token):
+        """Like identity(), but requires the token to be device-scoped and
+        its device to still be paired; returns device_id alongside tenant."""
+        with self.db() as db:
+            row = self._identity(db, token)
+            device = db.execute("SELECT device_id FROM tokens WHERE hash=?", (self.digest(token),)).fetchone()
+            device_id = device["device_id"] if device else None
+            if not device_id:
+                raise Denied(401, "invalid_token")
+            active = db.execute("SELECT 1 FROM devices WHERE id=? AND revoked=0", (device_id,)).fetchone()
+            if active is None:
+                raise Denied(401, "invalid_token")
+            db.execute("UPDATE devices SET last_seen=? WHERE id=?", (time.time(), device_id))
+        return {"id": row["id"], "plan": row["plan"], "active_until": row["active_until"], "device_id": device_id}
+
+    def enqueue_action(self, tenant, device_id, task):
+        if not isinstance(task, str) or not 1 <= len(task) <= 2000:
+            raise ValueError("Invalid device action task")
+        now = time.time()
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            owned = db.execute("SELECT 1 FROM devices WHERE id=? AND tenant=? AND revoked=0", (device_id, tenant)).fetchone()
+            if owned is None:
+                db.rollback()
+                raise Denied(404, "device_not_found")
+            pending = db.execute(
+                "SELECT 1 FROM device_actions WHERE device_id=? AND status IN ('pending','running')", (device_id,)).fetchone()
+            if pending is not None:
+                db.rollback()
+                raise Denied(409, "device_busy")
+            action_id = str(uuid.uuid4())
+            db.execute("INSERT INTO device_actions VALUES(?,?,?,?,'pending',NULL,?,?)",
+                       (action_id, tenant, device_id, task, now, now))
+            db.commit()
+        return action_id
+
+    def claim_pending_action(self, device_id):
+        """Atomically claim (mark 'running') the oldest pending action for
+        this device, or return None — called by the CLI's long-poll loop."""
+        now = time.time()
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT id, task FROM device_actions WHERE device_id=? AND status='pending' ORDER BY created LIMIT 1",
+                (device_id,)).fetchone()
+            if row is None:
+                db.rollback()
+                return None
+            db.execute("UPDATE device_actions SET status='running', updated=? WHERE id=?", (now, row["id"]))
+            db.commit()
+        return {"id": row["id"], "task": row["task"]}
+
+    def record_action_result(self, device_id, action_id, status, result):
+        if status not in ("done", "error"):
+            raise ValueError("Invalid device action result status")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "UPDATE device_actions SET status=?, result=?, updated=? WHERE id=? AND device_id=? AND status='running'",
+                (status, json.dumps(result, ensure_ascii=False), time.time(), action_id, device_id))
+            if cursor.rowcount == 0:
+                db.rollback()
+                raise Denied(404, "action_not_found")
+            db.commit()
+
+    def get_action(self, tenant, action_id):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT id, device_id, task, status, result, created, updated FROM device_actions WHERE id=? AND tenant=?",
+                (action_id, tenant)).fetchone()
+        if row is None:
+            raise Denied(404, "action_not_found")
+        result = dict(row)
+        if result["result"] is not None:
+            result["result"] = json.loads(result["result"])
+        return result
 
     def finish(self, tenant, lease, status, *, conversation=None):
         if status not in ("completed", "failed"):

@@ -85,6 +85,40 @@ body {
   font-size: inherit;
 }
 
+.kurt-devices {
+  border: 1px solid #2a2a35;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.kurt-device-row {
+  border-top: 1px solid #2a2a35;
+  padding-top: 10px;
+  margin-top: 10px;
+}
+
+.kurt-device-row form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.kurt-device-row .kurt-field {
+  margin-bottom: 0;
+}
+
+.kurt-device-row .kurt-button {
+  width: auto;
+  white-space: nowrap;
+}
+
+.kurt-device-code,
+.kurt-device-result {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.9em;
+}
+
 .kurt-banner,
 .kurt-terminal {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
