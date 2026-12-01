@@ -17,7 +17,8 @@ from .auth import hash_password, valid_email, valid_password, verify_password
 from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
 from .protocol import (MAX_BODY, MAX_OUTPUT, chat_request, decode, device_action_request,
-                        mfa_code_request, native_request, pair_request, recent_chat, scrub)
+                        mfa_code_request, native_request, pair_request, recent_chat, scrub,
+                        thread_title_request)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
 from .totp import generate_secret, provisioning_uri, verify_totp
@@ -175,9 +176,44 @@ class App:
                         status, result = 200, {"tenant":identity}
                     elif path == "/v1/conversation" and method == "GET":
                         status, result = 200, {"messages": self.store.conversation(identity["id"])}
-                    elif path in ("/v1/chat", "/v1/conversation", "/v1/native/run") and method == "POST":
+
+                    elif path == "/v1/threads" and method == "GET":
+                        status, result = 200, {"threads": self.store.list_threads(identity["id"])}
+
+                    elif path == "/v1/threads" and method == "POST":
+                        data = thread_title_request(await self._read_json(receive, headers))
+                        status, result = 200, {"id": self.store.create_thread(identity["id"], data["title"])}
+
+                    elif (path.startswith("/v1/threads/") and path.endswith("/rename")
+                          and method == "POST" and "/" not in path[len("/v1/threads/"):-len("/rename")]):
+                        thread_id = path[len("/v1/threads/"):-len("/rename")]
+                        data = thread_title_request(await self._read_json(receive, headers))
+                        if not data["title"]:
+                            raise ValueError("A thread title is required")
+                        self.store.rename_thread(identity["id"], thread_id, data["title"])
+                        status, result = 200, {"status": "renamed"}
+
+                    elif (path.startswith("/v1/threads/") and method == "DELETE"
+                          and "/" not in path[len("/v1/threads/"):]):
+                        thread_id = path[len("/v1/threads/"):]
+                        self.store.delete_thread(identity["id"], thread_id)
+                        status, result = 200, {"status": "deleted"}
+
+                    elif (path.startswith("/v1/threads/") and method == "GET"
+                          and "/" not in path[len("/v1/threads/"):]):
+                        thread_id = path[len("/v1/threads/"):]
+                        self.store.check_thread_access(identity["id"], thread_id)
+                        status, result = 200, {"messages": self.store.conversation(thread_id)}
+
+                    elif (path in ("/v1/chat", "/v1/conversation", "/v1/native/run") or
+                          (path.startswith("/v1/threads/") and method == "POST"
+                           and "/" not in path[len("/v1/threads/"):])) and method == "POST":
+                        thread_id = (identity["id"] if path == "/v1/conversation"
+                                     else path[len("/v1/threads/"):] if path.startswith("/v1/threads/") else None)
+                        if thread_id is not None and path != "/v1/conversation":
+                            self.store.check_thread_access(identity["id"], thread_id)
                         data = await self._read_json(receive, headers)
-                        shared = path == "/v1/conversation"
+                        shared = thread_id is not None
                         media_kind = None
                         if shared:
                             if not {"prompt"} <= set(data) <= {"prompt", "kind"} or not isinstance(data["prompt"], str) or not data["prompt"].strip():
@@ -205,7 +241,7 @@ class App:
                                 if action == "chat":
                                     messages = data["messages"]
                                     if shared:
-                                        messages = recent_chat(self.store.conversation(tenant) + messages)
+                                        messages = recent_chat(self.store.conversation(thread_id) + messages)
                                     messages = scrub(messages, (token,))
                                     if media_kind:
                                         response = await self.media.generate(media_kind, messages[-1]["content"])
@@ -229,7 +265,8 @@ class App:
                                     result["messages"] = conversation
                                 return result
                             finally:
-                                self.store.finish(tenant, lease, outcome, conversation=conversation)
+                                self.store.finish(tenant, lease, outcome, conversation=conversation,
+                                                   thread_id=thread_id if shared else None)
                         # A disconnected client cannot release its lease while the
                         # underlying native thread/container is still running.
                         task = asyncio.create_task(execute())

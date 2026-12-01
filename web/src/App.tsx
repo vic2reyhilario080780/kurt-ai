@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiError, KurtClient, Tenant, createKurtClient } from './api-client/client';
+import { ApiError, KurtClient, Tenant, Thread, createKurtClient } from './api-client/client';
 import AuthForm from './AuthForm';
 import Chat from './Chat';
 import Devices from './Devices';
@@ -25,6 +25,8 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [checkedSession, setCheckedSession] = useState(false);
   const [view, setView] = useState<View>('chat');
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
 
   useEffect(() => {
     client
@@ -33,6 +35,21 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
       .catch(() => setTenant(null))
       .finally(() => setCheckedSession(true));
   }, [client]);
+
+  async function loadThreads(preferId?: string) {
+    const { threads: fetched } = await client.listThreads();
+    setThreads(fetched);
+    setActiveThreadId((current) => {
+      const wanted = preferId ?? current;
+      if (wanted && fetched.some((thread) => thread.id === wanted)) return wanted;
+      return fetched[0]?.id ?? null;
+    });
+  }
+
+  useEffect(() => {
+    if (tenant) loadThreads();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, tenant?.id]);
 
   if (!checkedSession) {
     return <p>Loading…</p>;
@@ -54,15 +71,51 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
     }
     setTenant(null);
     setView('chat');
+    setThreads([]);
+    setActiveThreadId(null);
+  }
+
+  async function handleNewThread() {
+    const { id } = await client.createThread();
+    await loadThreads(id);
+    setView('chat');
+  }
+
+  async function handleRenameThread(id: string, title: string) {
+    await client.renameThread(id, title);
+    await loadThreads();
+  }
+
+  async function handleDeleteThread(id: string) {
+    await client.deleteThread(id);
+    await loadThreads();
+  }
+
+  function handleSelectThread(id: string) {
+    setActiveThreadId(id);
+    setView('chat');
   }
 
   return (
     <div className="kurt-shell">
-      <Sidebar view={view} onNavigate={setView} tenant={tenant} onLogout={handleLogout} />
+      <Sidebar
+        view={view}
+        onNavigate={setView}
+        tenant={tenant}
+        onLogout={handleLogout}
+        threads={threads}
+        activeThreadId={activeThreadId}
+        onSelectThread={handleSelectThread}
+        onNewThread={handleNewThread}
+        onRenameThread={handleRenameThread}
+        onDeleteThread={handleDeleteThread}
+      />
       <main className="kurt-main">
         <div className="kurt-main-inner">
-          {view === 'chat' ? (
-            <Chat client={client} tenant={tenant} />
+          {view === 'chat' && activeThreadId ? (
+            <Chat client={client} tenant={tenant} threadId={activeThreadId} onActivity={() => loadThreads()} />
+          ) : view === 'chat' ? (
+            <p role="status">Loading conversations…</p>
           ) : (
             <>
               <div className="kurt-page-header">

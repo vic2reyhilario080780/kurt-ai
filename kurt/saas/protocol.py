@@ -66,6 +66,18 @@ def pair_request(value):
     return {"code": code, "label": label}
 
 
+MAX_THREAD_TITLE_BYTES = 200
+
+
+def thread_title_request(value):
+    if set(value) - {"title"}:
+        raise ValueError("Expected title only")
+    title = value.get("title", "")
+    if not isinstance(title, str) or len(title.encode()) > MAX_THREAD_TITLE_BYTES:
+        raise ValueError("Invalid thread title")
+    return {"title": title.strip()}
+
+
 def mfa_code_request(value):
     if set(value) != {"code"}:
         raise ValueError("Expected code only")

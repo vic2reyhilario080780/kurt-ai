@@ -150,6 +150,108 @@ body {
   font-weight: 600;
 }
 
+.kurt-sidebar-nav-bottom {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.kurt-new-chat {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kurt-new-chat:hover {
+  background: var(--bg-sunken);
+}
+
+.kurt-thread-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.kurt-thread-row {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.kurt-thread-row:hover {
+  background: var(--bg-sunken);
+}
+
+.kurt-thread-button {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 8px 8px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 0.86rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.kurt-thread-button[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.kurt-thread-rename-field {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--bg-raised);
+  color: inherit;
+  font-size: 0.86rem;
+}
+
+.kurt-thread-actions {
+  display: none;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.kurt-thread-row:hover .kurt-thread-actions {
+  display: flex;
+}
+
+.kurt-icon-button {
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 4px;
+  border-radius: 6px;
+  line-height: 1;
+}
+
+.kurt-icon-button:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
 .kurt-sidebar-footer {
   margin-top: auto;
   padding-top: 12px;
@@ -422,8 +524,32 @@ body {
     padding: 6px 10px;
   }
 
-  .kurt-sidebar-nav {
+  .kurt-sidebar-nav,
+  .kurt-sidebar-nav-bottom {
     flex-direction: row;
+    border-top: none;
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  .kurt-new-chat {
+    width: auto;
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+
+  .kurt-thread-list {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: visible;
+  }
+
+  .kurt-thread-button {
+    max-width: 140px;
+  }
+
+  .kurt-thread-actions {
+    display: none !important;
   }
 
   .kurt-sidebar-footer {

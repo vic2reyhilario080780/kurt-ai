@@ -26,6 +26,13 @@ export interface Tenant {
   active_until: number;
 }
 
+export interface Thread {
+  id: string;
+  title: string;
+  created: number;
+  updated: number;
+}
+
 export interface Device {
   id: string;
   label: string;
@@ -127,6 +134,20 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
     sendMessage: (prompt: string, kind?: MediaKind) =>
       request<{ request_id: string; result: { model: string; content: string }; messages: ChatMessage[] }>(
         '/v1/conversation', { method: 'POST', body: JSON.stringify({ prompt, kind }) },
+      ),
+    listThreads: () => request<{ threads: Thread[] }>('/v1/threads'),
+    createThread: (title?: string) =>
+      request<{ id: string }>('/v1/threads', { method: 'POST', body: JSON.stringify({ title: title ?? '' }) }),
+    renameThread: (threadId: string, title: string) =>
+      request<{ status: string }>(`/v1/threads/${threadId}/rename`, {
+        method: 'POST', body: JSON.stringify({ title }),
+      }),
+    deleteThread: (threadId: string) =>
+      request<{ status: string }>(`/v1/threads/${threadId}`, { method: 'DELETE' }),
+    threadMessages: (threadId: string) => request<{ messages: ChatMessage[] }>(`/v1/threads/${threadId}`),
+    sendThreadMessage: (threadId: string, prompt: string, kind?: MediaKind) =>
+      request<{ request_id: string; result: { model: string; content: string }; messages: ChatMessage[] }>(
+        `/v1/threads/${threadId}`, { method: 'POST', body: JSON.stringify({ prompt, kind }) },
       ),
     chat: (messages: ChatMessage[]) =>
       request<{ request_id: string; result: { model: string; content: string } }>('/v1/chat', {

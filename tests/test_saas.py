@@ -520,6 +520,82 @@ class MFATests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other_status.json(), {'enabled': False})
 
 
+class ThreadsTests(unittest.IsolatedAsyncioTestCase):
+    """Multi-conversation history: /v1/threads list/create/rename/delete,
+    and /v1/threads/<id> as a named sibling of the legacy singular
+    /v1/conversation (which is just the thread whose id == tenant id)."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.app = App(self.store, FakeGateway())
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        signup = await self.client.post(
+            '/v1/signup', json={'email': 'threads@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+
+    async def test_listing_lazily_creates_the_default_thread(self):
+        listed = await self.client.get('/v1/threads', headers=self.auth)
+        self.assertEqual(listed.status_code, 200)
+        threads = listed.json()['threads']
+        self.assertEqual(len(threads), 1)
+        self.assertEqual(threads[0]['title'], 'Default')
+
+    async def test_default_thread_shares_storage_with_legacy_conversation_route(self):
+        await self.client.post('/v1/conversation', json={'prompt': 'From legacy route'}, headers=self.auth)
+        default_id = (await self.client.get('/v1/threads', headers=self.auth)).json()['threads'][0]['id']
+        via_thread = await self.client.get(f'/v1/threads/{default_id}', headers=self.auth)
+        self.assertEqual(via_thread.status_code, 200)
+        self.assertEqual([m['content'] for m in via_thread.json()['messages']], ['From legacy route', 'From legacy route'])
+
+    async def test_create_send_and_list_shows_most_recently_updated_first(self):
+        created = await self.client.post('/v1/threads', json={'title': 'Planning'}, headers=self.auth)
+        self.assertEqual(created.status_code, 200)
+        thread_id = created.json()['id']
+        sent = await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'Hello there'}, headers=self.auth)
+        self.assertEqual(sent.status_code, 200, sent.text)
+        self.assertEqual(sent.json()['messages'][0]['content'], 'Hello there')
+        listed = (await self.client.get('/v1/threads', headers=self.auth)).json()['threads']
+        self.assertEqual(listed[0]['id'], thread_id)
+
+    async def test_untitled_thread_auto_titles_from_first_message(self):
+        created = await self.client.post('/v1/threads', json={}, headers=self.auth)
+        thread_id = created.json()['id']
+        await self.client.post(
+            f'/v1/threads/{thread_id}', json={'prompt': 'What is the capital of France?'}, headers=self.auth)
+        listed = (await self.client.get('/v1/threads', headers=self.auth)).json()['threads']
+        self.assertEqual(next(t for t in listed if t['id'] == thread_id)['title'], 'What is the capital of France?')
+
+    async def test_rename_and_delete(self):
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        renamed = await self.client.post(f'/v1/threads/{thread_id}/rename', json={'title': 'Renamed'}, headers=self.auth)
+        self.assertEqual(renamed.status_code, 200)
+        listed = (await self.client.get('/v1/threads', headers=self.auth)).json()['threads']
+        self.assertEqual(next(t for t in listed if t['id'] == thread_id)['title'], 'Renamed')
+        deleted = await self.client.delete(f'/v1/threads/{thread_id}', headers=self.auth)
+        self.assertEqual(deleted.status_code, 200)
+        listed_after = (await self.client.get('/v1/threads', headers=self.auth)).json()['threads']
+        self.assertNotIn(thread_id, [t['id'] for t in listed_after])
+
+    async def test_another_tenant_cannot_read_rename_or_delete_a_foreign_thread(self):
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        other_signup = await self.client.post(
+            '/v1/signup', json={'email': 'other-thread@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        other_auth = {'Authorization': 'Bearer ' + other_signup.json()['token']}
+        self.assertEqual((await self.client.get(f'/v1/threads/{thread_id}', headers=other_auth)).status_code, 404)
+        self.assertEqual(
+            (await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=other_auth)).status_code, 404)
+        self.assertEqual(
+            (await self.client.post(f'/v1/threads/{thread_id}/rename', json={'title': 'x'}, headers=other_auth)).status_code, 404)
+        self.assertEqual((await self.client.delete(f'/v1/threads/{thread_id}', headers=other_auth)).status_code, 404)
+
+    async def test_deleting_an_unmaterialized_default_thread_is_a_no_op_not_a_404(self):
+        default_id = (await self.client.get('/v1/me', headers=self.auth)).json()['tenant']['id']
+        deleted = await self.client.delete(f'/v1/threads/{default_id}', headers=self.auth)
+        self.assertEqual(deleted.status_code, 200)
+
+
 class DeviceAPITests(unittest.IsolatedAsyncioTestCase):
     """Route-level coverage for Web<->CLI device pairing: pair-code issuance,
     the unauthenticated code-exchange, and the long-poll dispatch/result

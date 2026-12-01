@@ -24,6 +24,9 @@ PLANS = {"starter": {"daily": 100, "minute": 10, "concurrent": 1},
          "pro": {"daily": 1000, "minute": 30, "concurrent": 2},
          "trial": {"daily": 20, "minute": 5, "concurrent": 1}}
 
+DEFAULT_THREAD_TITLE = "Default"
+NEW_THREAD_TITLE = "New chat"
+
 
 class Store:
     def __init__(self, root):
@@ -48,6 +51,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, tenant TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS auth_counters(key TEXT, window TEXT, used INTEGER NOT NULL, PRIMARY KEY(key,window));
             CREATE TABLE IF NOT EXISTS conversations(tenant TEXT PRIMARY KEY, messages TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, label TEXT NOT NULL, created REAL NOT NULL, last_seen REAL, revoked INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS device_actions(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, device_id TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL, result TEXT, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS pairing_codes(code TEXT PRIMARY KEY, tenant TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
@@ -237,10 +241,80 @@ class Store:
             row = self._identity(db, token)
         return {k: row[k] for k in ("id", "plan", "active_until")}
 
-    def conversation(self, tenant):
+    def conversation(self, thread_id):
         with self.db() as db:
-            row = db.execute("SELECT messages FROM conversations WHERE tenant=?", (tenant,)).fetchone()
+            row = db.execute("SELECT messages FROM conversations WHERE tenant=?", (thread_id,)).fetchone()
         return json.loads(row["messages"]) if row else []
+
+    def _ensure_default_thread(self, db, tenant):
+        """The legacy singular `/v1/conversation` (CLI/mobile/extension,
+        and web before multi-thread history) is thread id == tenant id —
+        same `conversations` row, now also surfaced in `threads` for listing.
+        Lazily materialized so existing accounts need no migration pass."""
+        # updated=0 (not "now"): a lazily-materialized default thread with no
+        # recorded activity should sort as the oldest/least-recent thread,
+        # not jump to the top of the list just because list_threads() ran.
+        # A real message through finish() immediately re-stamps it to "now".
+        db.execute(
+            "INSERT INTO threads(id,tenant,title,created,updated) VALUES(?,?,?,?,0) ON CONFLICT(id) DO NOTHING",
+            (tenant, tenant, DEFAULT_THREAD_TITLE, time.time()))
+
+    def list_threads(self, tenant):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._ensure_default_thread(db, tenant)
+            db.commit()
+            rows = db.execute(
+                "SELECT id, title, created, updated FROM threads WHERE tenant=? ORDER BY updated DESC",
+                (tenant,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_thread(self, tenant, title=""):
+        thread_id = str(uuid.uuid4())
+        now = time.time()
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO threads(id,tenant,title,created,updated) VALUES(?,?,?,?,?)",
+                       (thread_id, tenant, title.strip() or NEW_THREAD_TITLE, now, now))
+            db.commit()
+        return thread_id
+
+    def check_thread_access(self, tenant, thread_id):
+        """The default thread always exists conceptually (it's just the
+        legacy per-tenant conversation); any other id must have a matching
+        `threads` row owned by this tenant."""
+        with self.db() as db:
+            if thread_id == tenant:
+                db.execute("BEGIN IMMEDIATE")
+                self._ensure_default_thread(db, tenant)
+                db.commit()
+                return
+            row = db.execute("SELECT 1 FROM threads WHERE id=? AND tenant=?", (thread_id, tenant)).fetchone()
+        if row is None:
+            raise Denied(404, "thread_not_found")
+
+    def rename_thread(self, tenant, thread_id, title):
+        if not title:
+            raise ValueError("Invalid thread title")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if thread_id == tenant:
+                self._ensure_default_thread(db, tenant)
+            cursor = db.execute("UPDATE threads SET title=? WHERE id=? AND tenant=?", (title, thread_id, tenant))
+            if cursor.rowcount == 0:
+                db.rollback()
+                raise Denied(404, "thread_not_found")
+            db.commit()
+
+    def delete_thread(self, tenant, thread_id):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("DELETE FROM threads WHERE id=? AND tenant=?", (thread_id, tenant))
+            db.execute("DELETE FROM conversations WHERE tenant=?", (thread_id,))
+            if cursor.rowcount == 0 and thread_id != tenant:
+                db.rollback()
+                raise Denied(404, "thread_not_found")
+            db.commit()
 
     def reserve(self, token, action, *, shared=False):
         if action not in ("chat", "native"):
@@ -427,9 +501,10 @@ class Store:
             result["result"] = json.loads(result["result"])
         return result
 
-    def finish(self, tenant, lease, status, *, conversation=None):
+    def finish(self, tenant, lease, status, *, conversation=None, thread_id=None):
         if status not in ("completed", "failed"):
             raise ValueError("Invalid audit status")
+        row_key = thread_id or tenant
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if status == "completed" and conversation is not None:
@@ -437,10 +512,22 @@ class Store:
                                     (lease, tenant, time.time())).fetchone()
                 if not active:
                     raise Denied(409, "conversation_lease_expired")
+                had_messages = db.execute("SELECT 1 FROM conversations WHERE tenant=?", (row_key,)).fetchone() is not None
                 db.execute(
                     "INSERT INTO conversations VALUES(?,?) ON CONFLICT(tenant) DO UPDATE SET messages=excluded.messages",
-                    (tenant, json.dumps(conversation, ensure_ascii=False)),
+                    (row_key, json.dumps(conversation, ensure_ascii=False)),
                 )
+                self._ensure_default_thread(db, tenant) if row_key == tenant else None
+                now = time.time()
+                # Auto-title a still-untitled thread from its first user turn,
+                # same spirit as Claude/ChatGPT's first-message thread naming.
+                if not had_messages and conversation:
+                    first_user = next((m["content"] for m in conversation if m["role"] == "user"), "")
+                    title = first_user.strip()[:60] or NEW_THREAD_TITLE
+                    db.execute("UPDATE threads SET title=?, updated=? WHERE id=? AND title IN (?,?)",
+                               (title, now, row_key, DEFAULT_THREAD_TITLE, NEW_THREAD_TITLE))
+                else:
+                    db.execute("UPDATE threads SET updated=? WHERE id=?", (now, row_key))
             db.execute("DELETE FROM leases WHERE id=? AND tenant=?", (lease, tenant))
             db.execute("UPDATE audit SET status=? WHERE id=? AND tenant=?", (status, lease, tenant))
             db.commit()

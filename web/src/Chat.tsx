@@ -4,9 +4,13 @@ import { ApiError, ChatMessage, KurtClient, MediaKind, Tenant } from './api-clie
 export default function Chat({
   client,
   tenant,
+  threadId,
+  onActivity,
 }: {
   client: KurtClient;
   tenant: Tenant;
+  threadId: string;
+  onActivity: () => void;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -19,12 +23,14 @@ export default function Chat({
 
   useEffect(() => {
     let current = true;
-    client.conversation()
+    setLoading(true);
+    setError(null);
+    client.threadMessages(threadId)
       .then(({ messages: history }) => { if (current) setMessages(history); })
-      .catch(() => { if (current) setError('Hindi ma-load ang shared conversation.'); })
+      .catch(() => { if (current) setError('Hindi ma-load ang conversation na ito.'); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [client, tenant.id]);
+  }, [client, threadId]);
 
   useEffect(() => {
     if (chatLog.current) chatLog.current.scrollTop = chatLog.current.scrollHeight;
@@ -35,9 +41,9 @@ export default function Chat({
     setLoading(true);
     setError(null);
     try {
-      setMessages((await client.conversation()).messages);
+      setMessages((await client.threadMessages(threadId)).messages);
     } catch {
-      setError('Hindi ma-refresh ang shared conversation.');
+      setError('Hindi ma-refresh ang conversation na ito.');
     } finally {
       setLoading(false);
     }
@@ -53,9 +59,10 @@ export default function Chat({
     setError(null);
     setSending(true);
     try {
-      const response = await client.sendMessage(text, mode === 'chat' ? undefined : mode);
+      const response = await client.sendThreadMessage(threadId, text, mode === 'chat' ? undefined : mode);
       setMessages(response.messages);
       setModel(response.result.model);
+      onActivity();
     } catch (chatError) {
       setError(
         chatError instanceof ApiError
