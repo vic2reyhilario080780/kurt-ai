@@ -61,6 +61,14 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Skill picker na 396 entries + Connectors directory sa Kurt Web (Claude Code)
+- Ano: Natuklasan na ang 56 skill-catalog files ng CLI (`kurt/skills/*.py`) ay may `DOMAIN_PROMPTS` — 389 ready-made expertise prompts na **hindi pa naka-wire sa kahit anong command o chat path sa CLI mismo** (dead code, walang gumagamit). Ginawa kong `all_skills()` (`kurt/skills/manager.py`) na nag-me-merge nito sa orihinal na 7 BUILTIN_SKILLS — 396 total na ngayon available sa Skill picker (may search/filter na sa Customize page).
+- Ano: Bagong **Connectors** page — read-only directory ng ~6,600 third-party app/service names mula sa parehong catalog files (hal. Stripe, GitHub). Linaw na discovery lang ito — walang totoong koneksyon, kailangan pa rin ng sariling API key/OAuth para magamit.
+- Ano: Bagong `/v1/catalog` — ina-expose ang existing 30,000-entry native workflow manifest (parehong ginagamit na ng `search_native`/`inspect_native` sa hosted chat).
+- Bakit: Patuloy na hiling ng user na i-expose ang lahat ng skills/connectors ng CLI sa Web. Mahalagang natuklasan: hindi pala "lahat connectors" ang 60 skill files — may dalawang magkaibang bagay doon (prompts na safe i-expose, at app-name lists na connectors talaga).
+- Validation: 707/707 tests pasado (11 bago). Totoong verification sa totoong built Docker image (hindi lang ASGI test): 396 skills, connectors search, catalog search — lahat gumana nang tama. Na-deploy sa staging (bagong image `kurt-api:staging-c88f863` + bagong web build).
+- Susunod: Composio integration at bring-your-own-key na totoong wiring — kailangan pa ng desisyon/input ng user (sariling Composio API key kung meron, at alin sa mga connectors ang unahing gawing totoong gumagana).
+
 ## 2026-12-01 — Persistent per-account memory sa Kurt Web (Claude Code)
 - Ano: Bagong `/v1/memory` GET/POST at bagong "Memory" page sa sidebar — hosted analog ng CLI's `kurt/persona/memory.md`. Hindi ito katulad ng skill_id (per-turn override lang) — kapag na-save, automatic na itong kasama sa **bawat** totoong chat turn (hindi na kailangang paulit-ulit sabihin kay Kurt).
 - Bakit: Parte ng patuloy na paglipat ng kakayahan ng CLI patungo sa Web.
