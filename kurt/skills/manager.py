@@ -761,6 +761,18 @@ def all_connectors():
                         continue
                     seen.add(key)
                     connectors.append({"name": name.strip(), "category": category, "module": modname})
+
+    from kurt.hub.mcp_servers import load_n8n_integrations
+    for slug in load_n8n_integrations():
+        key = ("n8n", "n8n_integrations", slug)
+        if key in seen:
+            continue
+        seen.add(key)
+        connectors.append({
+            "name": slug.replace("-", " ").title(),
+            "category": "n8n_integrations",
+            "module": "n8n",
+        })
     return connectors
 
 

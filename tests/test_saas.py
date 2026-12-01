@@ -785,6 +785,20 @@ class CatalogAndConnectorsTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(body['total'], 1000)
         self.assertEqual(len(body['items']), 50)  # default limit
 
+    async def test_connectors_include_n8n_integrations(self):
+        response = await self.client.post('/v1/connectors', json={'query': 'n8n_integrations', 'limit': 5}, headers=self.auth)
+        items = response.json()['items']
+        self.assertGreater(len(items), 0)
+        self.assertTrue(all(item['module'] == 'n8n' for item in items))
+
+    async def test_connectors_page_without_overlap(self):
+        first = (await self.client.post('/v1/connectors', json={'limit': 50, 'offset': 0}, headers=self.auth)).json()
+        second = (await self.client.post('/v1/connectors', json={'limit': 50, 'offset': 50}, headers=self.auth)).json()
+        self.assertEqual(first['total'], second['total'])
+        first_keys = {(i['name'], i['category'], i['module']) for i in first['items']}
+        second_keys = {(i['name'], i['category'], i['module']) for i in second['items']}
+        self.assertEqual(first_keys & second_keys, set())
+
 
 class MemoryTests(unittest.IsolatedAsyncioTestCase):
     """Persistent per-account memory (kurt/persona/memory.md's hosted

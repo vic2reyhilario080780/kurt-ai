@@ -243,7 +243,9 @@ class App:
                         needle = data["query"].strip().casefold()
                         matched = [c for c in all_connectors()
                                    if not needle or needle in (c["name"] + " " + c["category"]).casefold()]
-                        status, result = 200, {"total": len(matched), "items": matched[:data["limit"]]}
+                        offset = data["offset"]
+                        status, result = 200, {"total": len(matched), "offset": offset,
+                                               "items": matched[offset:offset + data["limit"]]}
 
                     elif path == "/v1/catalog" and method == "POST":
                         data = catalog_request(await self._read_json(receive, headers))

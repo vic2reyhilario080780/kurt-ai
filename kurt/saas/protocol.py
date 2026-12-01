@@ -100,15 +100,18 @@ def composio_key_request(value):
 
 
 def connector_request(value):
-    if set(value) - {"query", "limit"}:
-        raise ValueError("Expected query and limit only")
+    if set(value) - {"query", "limit", "offset"}:
+        raise ValueError("Expected query, limit and offset only")
     query = value.get("query", "")
     if not isinstance(query, str) or len(query) > 200:
         raise ValueError("Invalid connector query")
     limit = value.get("limit", 50)
     if not isinstance(limit, int) or not 1 <= limit <= 200:
         raise ValueError("limit must be an integer from 1 to 200")
-    return {"query": query, "limit": limit}
+    offset = value.get("offset", 0)
+    if not isinstance(offset, int) or not 0 <= offset <= 100_000:
+        raise ValueError("offset must be an integer from 0 to 100,000")
+    return {"query": query, "limit": limit, "offset": offset}
 
 
 def catalog_request(value):

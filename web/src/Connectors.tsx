@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { KurtClient } from './api-client/client';
+import { Connector, KurtClient } from './api-client/client';
 
 interface Toolkit {
   slug: string;
@@ -90,6 +90,31 @@ export default function Connectors({ client }: { client: KurtClient }) {
     }
   }
 
+  // Secondary, browse-only directory (n8n's 2,635 integrations plus the
+  // ~6,600 kurt/skills/*.py names) -- unlike the Composio list above, none
+  // of these have a working connect flow yet (n8n is self-hosted, so there's
+  // no single fixed gateway the way Composio/Zapier NLA have).
+  const [showDirectory, setShowDirectory] = useState(false);
+  const [dirQuery, setDirQuery] = useState('');
+  const [dirPage, setDirPage] = useState(0);
+  const [dirItems, setDirItems] = useState<Connector[]>([]);
+  const [dirTotal, setDirTotal] = useState(0);
+  const [dirError, setDirError] = useState<string | null>(null);
+
+  useEffect(() => { setDirPage(0); }, [dirQuery]);
+
+  useEffect(() => {
+    if (!showDirectory) return;
+    const timeout = setTimeout(() => {
+      client.searchConnectors(dirQuery, PAGE_SIZE, dirPage * PAGE_SIZE)
+        .then(({ items: found, total: count }) => { setDirItems(found); setDirTotal(count); setDirError(null); })
+        .catch(() => setDirError('Hindi ma-search ang direktoryo.'));
+    }, 200);
+    return () => clearTimeout(timeout);
+  }, [client, showDirectory, dirQuery, dirPage]);
+
+  const dirPageCount = Math.max(1, Math.ceil(dirTotal / PAGE_SIZE));
+
   return (
     <div>
       <div className="kurt-devices" style={{ marginBottom: 20 }}>
@@ -164,6 +189,51 @@ export default function Connectors({ client }: { client: KurtClient }) {
               Susunod →
             </button>
           </div>
+        )}
+      </div>
+
+      <div className="kurt-devices" style={{ marginTop: 20 }}>
+        <div className="kurt-topbar">
+          <span>Iba pang direktoryo (n8n, atbp.)</span>
+          <button type="button" className="kurt-link-button" onClick={() => setShowDirectory((prev) => !prev)}>
+            {showDirectory ? 'Itago' : 'Ipakita'}
+          </button>
+        </div>
+        {showDirectory && (
+          <>
+            <p className="kurt-subtle">
+              Browse lang ito — kasama ang 2,635 n8n integrations (self-hosted, walang single fixed gateway gaya ng
+              Composio, kaya hindi pa click-to-connect).
+            </p>
+            {dirError && <div className="kurt-error">{dirError}</div>}
+            <input
+              className="kurt-field"
+              placeholder="Maghanap sa direktoryo…"
+              value={dirQuery}
+              onChange={(event) => setDirQuery(event.target.value)}
+            />
+            <div className="kurt-connector-list">
+              {dirItems.map((item, index) => (
+                <div key={`${item.module}-${item.name}-${index}`} className="kurt-connector-row">
+                  <strong>{item.name}</strong>
+                  <span className="kurt-subtle">{item.category.replace(/_/g, ' ')} · {item.module}</span>
+                </div>
+              ))}
+            </div>
+            {dirTotal > PAGE_SIZE && (
+              <div className="kurt-customize-badge">
+                <button type="button" className="kurt-link-button" onClick={() => setDirPage((p) => Math.max(0, p - 1))} disabled={dirPage === 0}>
+                  ← Nauna
+                </button>
+                <span className="kurt-subtle">
+                  Pahina {dirPage + 1} sa {dirPageCount} — {dirTotal.toLocaleString()} total
+                </span>
+                <button type="button" className="kurt-link-button" onClick={() => setDirPage((p) => Math.min(dirPageCount - 1, p + 1))} disabled={dirPage >= dirPageCount - 1}>
+                  Susunod →
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

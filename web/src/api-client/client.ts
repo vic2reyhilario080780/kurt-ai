@@ -163,9 +163,9 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
       ),
     listSkills: () => request<{ skills: Skill[] }>('/v1/skills'),
     getMemory: () => request<{ text: string }>('/v1/memory'),
-    searchConnectors: (query: string, limit = 50) =>
-      request<{ total: number; items: Connector[] }>('/v1/connectors', {
-        method: 'POST', body: JSON.stringify({ query, limit }),
+    searchConnectors: (query: string, limit = 50, offset = 0) =>
+      request<{ total: number; offset: number; items: Connector[] }>('/v1/connectors', {
+        method: 'POST', body: JSON.stringify({ query, limit, offset }),
       }),
     composioStatus: () => request<{ connected: boolean }>('/v1/composio/status'),
     searchComposioToolkits: (query: string, limit = 50, offset = 0) =>
