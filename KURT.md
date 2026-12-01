@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Persistent per-account memory sa Kurt Web (Claude Code)
+- Ano: Bagong `/v1/memory` GET/POST at bagong "Memory" page sa sidebar — hosted analog ng CLI's `kurt/persona/memory.md`. Hindi ito katulad ng skill_id (per-turn override lang) — kapag na-save, automatic na itong kasama sa **bawat** totoong chat turn (hindi na kailangang paulit-ulit sabihin kay Kurt).
+- Bakit: Parte ng patuloy na paglipat ng kakayahan ng CLI patungo sa Web.
+- Validation: 701/701 tests pasado (6 bago: round-trip, oversized rejection, injection order kasama ng skill_id, tenant isolation). Na-deploy sa staging (bagong image `kurt-api:staging-a55d31c` + bagong web build), na-verify live.
+
 ## 2026-12-01 — Live web browsing sa hosted chat + SSRF guard (Claude Code)
 - Ano: Idinagdag ang `search_web` at `read_webpage` sa `HOSTED_TOOLS` — kaya ngayon nakakapag-search at makakapagbasa ng totoong webpage si Kurt sa Web (hindi lang sa CLI). Habang ginagawa ito, natuklasan na walang SSRF protection ang `read_page()` sa `kurt/core/web_browse.py` — bago ito ginawang reachable sa hosted/multi-tenant server, nagdagdag muna ng `_validate_public_url()` na humaharang sa loopback/private/link-local targets (kasama ang cloud metadata endpoint na `169.254.169.254`) — parehong sa unang URL at sa bawat redirect hop (via httpx request event hook, dahil ang redirect-based SSRF bypass ay karaniwang paraan para iwasan ang simpleng paunang pag-check lang).
 - Bakit: Parte ito ng patuloy na hiling ng user na ilipat ang kakayahan ng CLI kay Web. Hindi dapat basta i-expose ang isang tool na may user-controlled na URL sa isang shared hosted server nang walang SSRF defense — totoong vulnerability ito kung hindi ginawa.
