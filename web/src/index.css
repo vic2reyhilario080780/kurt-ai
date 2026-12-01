@@ -592,6 +592,7 @@ body {
 .kurt-terminal-input {
   display: flex;
   align-items: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   border: 1px solid var(--border);
   background: var(--bg-raised);

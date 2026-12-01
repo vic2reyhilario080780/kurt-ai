@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Tool/skill picker sa Kurt Web, milestone 4 (Claude Code)
+- Ano: Bagong `GET /v1/skills` (listahan ng 7 bundled na skills mula sa `kurt/skills/manager.py`'s `BUILTIN_SKILLS` — tiktok, copywriting, seo, trading, filipino, game-dev, ecommerce) at bagong "Skill" dropdown sa tabi ng Mode selector sa chat input. Ang pinili ay deterministic na ini-inject bilang system message bago ang gateway call para sa turn na iyon lang — hindi ito naka-depende sa sariling pagpasya ng model (`list_skills`/`load_skill` tool calls), at hindi rin ito pumapasok sa na-save na conversation transcript.
+- Bakit: Hiling ng user na magkaroon ng paraan para explicit na piliin/pilitin ang isang skill sa web, hindi lang umasa sa automatic na tool-calling ng model.
+- Validation: 685/685 tests pasado (4 bago). Na-verify sa totoong HTTP na tama ang listahan ng skills (`/v1/skills`); na-verify sa ASGI-level test na tamang na-iinject ang buong `system_prompt` ng napiling skill sa gateway call, at na hindi ito nananatili sa stored transcript.
+
 ## 2026-12-01 — Artifacts panel sa Kurt Web, milestone 3 (Claude Code)
 - Ano: Ang mga sapat-kahaba na fenced code block (≥4 linya o ≥200 characters) sa sagot ni Kurt ay hindi na direktang nilalagay sa chat bubble — nagiging clickable na "artifact chip" na kapag pinindot ay bubukas sa bagong side panel (code, Kopyahin, I-download, at listahan kung maraming artifact sa parehong conversation).
 - Bakit: Client-side-only ang extraction (walang bagong backend endpoint/schema) dahil walang per-account filesystem ang hosted hub para dito (gaya ng kay `kurt/core/artifacts.py` sa CLI, na local-file-based); ang parehong message content na naka-save na sa thread ang pinagmumulan, kaya gumagana rin ito retroactively sa mga lumang mensahe.

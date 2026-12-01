@@ -520,6 +520,70 @@ class MFATests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other_status.json(), {'enabled': False})
 
 
+class RecordingGateway:
+    """Captures every messages list it's called with, so a test can assert
+    on what was actually sent to the model (e.g. an injected skill system
+    prompt) without needing a real provider."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def chat(self, messages):
+        self.calls.append(messages)
+        return {'content': messages[-1]['content']}
+
+
+class SkillPickerTests(unittest.IsolatedAsyncioTestCase):
+    """A picked skill_id is a per-turn override forced into the gateway
+    call, not something left to the model's own list_skills/load_skill
+    judgment -- see kurt/skills/manager.py's BUILTIN_SKILLS."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.gateway = RecordingGateway()
+        self.app = App(self.store, self.gateway)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        signup = await self.client.post(
+            '/v1/signup', json={'email': 'skills@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+
+    async def test_lists_builtin_skills(self):
+        response = await self.client.get('/v1/skills', headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        skills = response.json()['skills']
+        ids = {skill['id'] for skill in skills}
+        self.assertIn('copywriting', ids)
+        self.assertTrue(all({'id', 'name', 'description'} == set(skill) for skill in skills))
+
+    async def test_picked_skill_is_injected_as_a_system_message_for_that_turn_only(self):
+        from kurt.skills.manager import BUILTIN_SKILLS
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        response = await self.client.post(
+            f'/v1/threads/{thread_id}', json={'prompt': 'Write a hook', 'skill_id': 'tiktok'}, headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        sent = self.gateway.calls[-1]
+        self.assertEqual(sent[0]['role'], 'system')
+        self.assertEqual(sent[0]['content'], BUILTIN_SKILLS['tiktok']['system_prompt'])
+        self.assertEqual(sent[-1]['content'], 'Write a hook')
+        # Not persisted into the saved transcript -- only the real turn is.
+        stored = (await self.client.get(f'/v1/threads/{thread_id}', headers=self.auth)).json()['messages']
+        self.assertEqual([m['role'] for m in stored], ['user', 'assistant'])
+
+    async def test_invalid_skill_id_rejected(self):
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        response = await self.client.post(
+            f'/v1/threads/{thread_id}', json={'prompt': 'hi', 'skill_id': 'not-a-real-skill'}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+
+    async def test_no_skill_id_means_no_injected_system_message(self):
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        sent = self.gateway.calls[-1]
+        self.assertEqual([m['role'] for m in sent], ['user'])
+
+
 class ThreadsTests(unittest.IsolatedAsyncioTestCase):
     """Multi-conversation history: /v1/threads list/create/rename/delete,
     and /v1/threads/<id> as a named sibling of the legacy singular

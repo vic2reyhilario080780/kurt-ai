@@ -177,6 +177,13 @@ class App:
                     elif path == "/v1/conversation" and method == "GET":
                         status, result = 200, {"messages": self.store.conversation(identity["id"])}
 
+                    elif path == "/v1/skills" and method == "GET":
+                        from kurt.skills.manager import BUILTIN_SKILLS
+                        status, result = 200, {"skills": [
+                            {"id": skill_id, "name": skill["name"], "description": skill["description"]}
+                            for skill_id, skill in BUILTIN_SKILLS.items()
+                        ]}
+
                     elif path == "/v1/threads" and method == "GET":
                         status, result = 200, {"threads": self.store.list_threads(identity["id"])}
 
@@ -215,8 +222,9 @@ class App:
                         data = await self._read_json(receive, headers)
                         shared = thread_id is not None
                         media_kind = None
+                        skill_id = None
                         if shared:
-                            if not {"prompt"} <= set(data) <= {"prompt", "kind"} or not isinstance(data["prompt"], str) or not data["prompt"].strip():
+                            if not {"prompt"} <= set(data) <= {"prompt", "kind", "skill_id"} or not isinstance(data["prompt"], str) or not data["prompt"].strip():
                                 raise ValueError("Expected a text prompt")
                             prompt = data["prompt"].strip()
                             media_kind = data.get("kind")
@@ -226,6 +234,11 @@ class App:
                                     media_kind, prompt = command[1:], remainder.strip()
                             if media_kind is not None and (media_kind not in ("image", "video") or not prompt):
                                 raise ValueError("Expected image or video with a text prompt")
+                            skill_id = data.get("skill_id")
+                            if skill_id is not None:
+                                from kurt.skills.manager import BUILTIN_SKILLS
+                                if not isinstance(skill_id, str) or skill_id not in BUILTIN_SKILLS:
+                                    raise ValueError("Invalid skill_id")
                             data = {"messages": [{"role": "user", "content": prompt}]}
                         action = "native" if path == "/v1/native/run" else "chat"
                         data = chat_request(data) if action == "chat" else native_request(data)
@@ -246,9 +259,17 @@ class App:
                                     if media_kind:
                                         response = await self.media.generate(media_kind, messages[-1]["content"])
                                     else:
-                                        response = await self.gateway.chat([
-                                            {"role": item["role"], "content": item["content"]} for item in messages
-                                        ])
+                                        # A picked skill_id is a per-turn override, not part of
+                                        # the persisted transcript -- it never enters `messages`/
+                                        # `conversation` below, only this one gateway call.
+                                        gateway_messages = [{"role": item["role"], "content": item["content"]} for item in messages]
+                                        if skill_id:
+                                            from kurt.skills.manager import BUILTIN_SKILLS
+                                            gateway_messages = [
+                                                {"role": "system", "content": BUILTIN_SKILLS[skill_id]["system_prompt"]},
+                                                *gateway_messages,
+                                            ]
+                                        response = await self.gateway.chat(gateway_messages)
                                     if shared:
                                         reply = response["content"]
                                         if not isinstance(reply, str) or not reply.strip():

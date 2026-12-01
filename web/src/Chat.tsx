@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, ChatMessage, KurtClient, MediaKind, Tenant } from './api-client/client';
+import { ApiError, ChatMessage, KurtClient, MediaKind, Skill, Tenant } from './api-client/client';
 import ArtifactPanel from './ArtifactPanel';
 import { Artifact, MessageSegment, parseMessageSegments } from './artifacts';
 
@@ -22,7 +22,15 @@ export default function Chat({
   const [model, setModel] = useState('');
   const [mode, setMode] = useState<'chat' | MediaKind>('chat');
   const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [skillId, setSkillId] = useState('');
   const chatLog = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let current = true;
+    client.listSkills().then(({ skills: list }) => { if (current) setSkills(list); }).catch(() => {});
+    return () => { current = false; };
+  }, [client]);
 
   const messageSegments = useMemo<MessageSegment[][]>(
     () => messages.map((message, index) =>
@@ -74,7 +82,9 @@ export default function Chat({
     setError(null);
     setSending(true);
     try {
-      const response = await client.sendThreadMessage(threadId, text, mode === 'chat' ? undefined : mode);
+      const response = await client.sendThreadMessage(
+        threadId, text, mode === 'chat' ? undefined : mode, mode === 'chat' && skillId ? skillId : undefined,
+      );
       setMessages(response.messages);
       setModel(response.result.model);
       onActivity();
@@ -165,6 +175,17 @@ export default function Chat({
               <option value="video">Video · 3 sec</option>
             </select>
           </label>
+          {mode === 'chat' && skills.length > 0 && (
+            <label className="kurt-mode" title="Piliin ang expertise na gagamitin ni Kurt sa susunod mong mensahe">
+              Skill
+              <select value={skillId} onChange={(event) => setSkillId(event.target.value)} disabled={sending || loading}>
+                <option value="">Wala</option>
+                {skills.map((skill) => (
+                  <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </form>
       </div>
       {openArtifactId && (

@@ -33,6 +33,12 @@ export interface Thread {
   updated: number;
 }
 
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+}
+
 export interface Device {
   id: string;
   label: string;
@@ -145,10 +151,11 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
     deleteThread: (threadId: string) =>
       request<{ status: string }>(`/v1/threads/${threadId}`, { method: 'DELETE' }),
     threadMessages: (threadId: string) => request<{ messages: ChatMessage[] }>(`/v1/threads/${threadId}`),
-    sendThreadMessage: (threadId: string, prompt: string, kind?: MediaKind) =>
+    sendThreadMessage: (threadId: string, prompt: string, kind?: MediaKind, skillId?: string) =>
       request<{ request_id: string; result: { model: string; content: string }; messages: ChatMessage[] }>(
-        `/v1/threads/${threadId}`, { method: 'POST', body: JSON.stringify({ prompt, kind }) },
+        `/v1/threads/${threadId}`, { method: 'POST', body: JSON.stringify({ prompt, kind, skill_id: skillId }) },
       ),
+    listSkills: () => request<{ skills: Skill[] }>('/v1/skills'),
     chat: (messages: ChatMessage[]) =>
       request<{ request_id: string; result: { model: string; content: string } }>('/v1/chat', {
         method: 'POST',
