@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Artifacts panel sa Kurt Web, milestone 3 (Claude Code)
+- Ano: Ang mga sapat-kahaba na fenced code block (≥4 linya o ≥200 characters) sa sagot ni Kurt ay hindi na direktang nilalagay sa chat bubble — nagiging clickable na "artifact chip" na kapag pinindot ay bubukas sa bagong side panel (code, Kopyahin, I-download, at listahan kung maraming artifact sa parehong conversation).
+- Bakit: Client-side-only ang extraction (walang bagong backend endpoint/schema) dahil walang per-account filesystem ang hosted hub para dito (gaya ng kay `kurt/core/artifacts.py` sa CLI, na local-file-based); ang parehong message content na naka-save na sa thread ang pinagmumulan, kaya gumagana rin ito retroactively sa mga lumang mensahe.
+- Susunod: Walang cross-message na "version history" ng parehong artifact (hal. v1→v2 ng parehong file) — bawat code block ay sarili nitong artifact entry, dahil walang explicit signal ang gateway model kung alin ang update ng alin. Pwedeng idagdag kung may consistent na paraan ang prompt/model para mag-tag ng artifact identity.
+
 ## 2026-12-01 — Totoong conversation history/sidebar sa Kurt Web, milestone 2 (Claude Code)
 - Ano: Bagong `/v1/threads` CRUD (list/create/rename/delete) sa backend — totoong multiple conversations na per account, hindi na iisang shared thread lang. Auto-titling mula sa unang mensahe (gaya ng Claude/ChatGPT), most-recently-active ordering. Sidebar ngayon ay may totoong "+ New chat" button at listahan ng mga conversation (rename/delete sa hover).
 - Bakit: Foundation requirement ito para sa totoong sidebar/history na hiniling ng user — hindi fake/visual-only na listahan.
