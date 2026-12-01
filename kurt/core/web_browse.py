@@ -15,9 +15,11 @@ Capabilities:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
+import socket
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -323,6 +325,28 @@ def _ddg_scrape(query: str, max_results: int = 5) -> list[dict]:
 MAX_FETCH_BYTES = 2 * 1024 * 1024
 
 
+def _validate_public_url(url: str) -> None:
+    """Reject anything that isn't a plain public HTTP(S) URL -- blocks SSRF
+    against loopback/private/link-local addresses (incl. cloud metadata
+    endpoints like 169.254.169.254) both for the initial URL and, via the
+    httpx request event hook below, every redirect hop too."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Use an HTTP(S) URL without embedded credentials.")
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, None)
+    except socket.gaierror:
+        raise ValueError("Could not resolve this URL's host.")
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            raise ValueError("This URL's host did not resolve to a usable address.")
+        if (addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
+            raise ValueError("This URL resolves to a private, local, or reserved network address and cannot be fetched.")
+
+
 def read_page(url: str, extract_text: bool = True) -> BrowseResult:
     """Bounded HTTP(S) fetch with final URL, text extraction and usable links."""
     import httpx
@@ -330,10 +354,9 @@ def read_page(url: str, extract_text: bool = True) -> BrowseResult:
     from kurt.utils.security import redact
     status, content_type = 0, ""
     try:
-        parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError("Use an HTTP(S) URL without embedded credentials.")
-        with httpx.Client(timeout=15, follow_redirects=True, max_redirects=5) as client:
+        _validate_public_url(url)
+        with httpx.Client(timeout=15, follow_redirects=True, max_redirects=5,
+                          event_hooks={"request": [lambda request: _validate_public_url(str(request.url))]}) as client:
             with client.stream("GET", url, headers={"User-Agent": "Kurt/3 WebReader"}) as response:
                 status = response.status_code
                 response.raise_for_status()

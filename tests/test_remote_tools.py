@@ -24,5 +24,17 @@ class RemoteToolsTests(unittest.TestCase):
         self.assertTrue(NativeToolRouter.REMOTE_TOOLS <= declared)
 
 
+class HostedToolsTests(unittest.TestCase):
+    def test_includes_skill_workflow_news_and_now_web_browsing(self):
+        expected = {"list_skills", "load_skill", "search_native", "inspect_native", "world_news",
+                    "search_web", "read_webpage"}
+        self.assertEqual(NativeToolRouter.HOSTED_TOOLS, expected)
+
+    def test_excludes_local_execution_and_mcp_tools(self):
+        excluded = {"bash", "run_code", "read_file", "edit_file", "create_file",
+                    "mcp_tool", "delegate_cli", "run_native"}
+        self.assertEqual(NativeToolRouter.HOSTED_TOOLS & excluded, set())
+
+
 if __name__ == "__main__":
     unittest.main()

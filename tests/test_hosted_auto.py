@@ -25,7 +25,8 @@ class HostedAutoTests(unittest.IsolatedAsyncioTestCase):
             if "temperature" not in body:
                 self.assertEqual(body["messages"][1], {"role": "system", "content": gateway.HOSTED_PERSONA})
                 self.assertEqual({tool["function"]["name"] for tool in body["tools"]},
-                                 {"list_skills", "load_skill", "search_native", "inspect_native", "world_news"})
+                                 {"list_skills", "load_skill", "search_native", "inspect_native", "world_news",
+                                  "search_web", "read_webpage"})
                 self.assertEqual(body["messages"][-1]["role"], "user")
             else:
                 self.assertNotIn("tools", body)
