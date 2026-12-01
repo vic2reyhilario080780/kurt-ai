@@ -690,6 +690,21 @@ class ComposioTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(item['slug'] == 'github' for item in body['items']))
         self.assertTrue(all({'slug', 'name'} == set(item) for item in body['items']))
 
+    async def test_toolkit_search_pages_through_the_full_directory_with_offset(self):
+        first_page = (await self.client.post('/v1/composio/toolkits', json={'limit': 60, 'offset': 0}, headers=self.auth)).json()
+        second_page = (await self.client.post('/v1/composio/toolkits', json={'limit': 60, 'offset': 60}, headers=self.auth)).json()
+        self.assertEqual(len(first_page['items']), 60)
+        self.assertEqual(len(second_page['items']), 60)
+        self.assertEqual(first_page['total'], second_page['total'])
+        self.assertGreater(first_page['total'], 1000)
+        first_slugs = {t['slug'] for t in first_page['items']}
+        second_slugs = {t['slug'] for t in second_page['items']}
+        self.assertEqual(first_slugs & second_slugs, set())
+
+    async def test_toolkit_search_rejects_an_invalid_offset(self):
+        response = await self.client.post('/v1/composio/toolkits', json={'offset': -1}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+
     async def test_connect_requires_an_existing_composio_connection_first(self):
         response = await self.client.post('/v1/composio/connect', json={'toolkit': 'github'}, headers=self.auth)
         self.assertEqual(response.status_code, 400)

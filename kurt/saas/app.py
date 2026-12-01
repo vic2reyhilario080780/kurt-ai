@@ -213,7 +213,9 @@ class App:
                         needle = data["query"].strip().casefold()
                         matched = [t for t in toolkit_catalog()
                                    if not needle or needle in (t["slug"] + " " + t["name"]).casefold()]
-                        status, result = 200, {"total": len(matched), "items": matched[:data["limit"]]}
+                        offset = data["offset"]
+                        status, result = 200, {"total": len(matched), "offset": offset,
+                                               "items": matched[offset:offset + data["limit"]]}
 
                     elif path == "/v1/composio/connect" and method == "POST":
                         data = composio_connect_request(await self._read_json(receive, headers))

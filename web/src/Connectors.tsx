@@ -22,7 +22,9 @@ export default function Connectors({ client }: { client: KurtClient }) {
   const [composioError, setComposioError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const PAGE_SIZE = 60;
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
   const [items, setItems] = useState<Toolkit[]>([]);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -32,14 +34,18 @@ export default function Connectors({ client }: { client: KurtClient }) {
     client.composioStatus().then(({ connected: isConnected }) => setConnected(isConnected)).catch(() => setConnected(false));
   }, [client]);
 
+  useEffect(() => { setPage(0); }, [query]);
+
   useEffect(() => {
     const timeout = setTimeout(() => {
-      client.searchComposioToolkits(query, 60)
+      client.searchComposioToolkits(query, PAGE_SIZE, page * PAGE_SIZE)
         .then(({ items: found, total: count }) => { setItems(found); setTotal(count); setError(null); })
         .catch(() => setError('Hindi ma-search ang toolkit directory.'));
     }, 200);
     return () => clearTimeout(timeout);
-  }, [client, query]);
+  }, [client, query, page]);
+
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   async function connectComposio(event: FormEvent) {
     event.preventDefault();
@@ -146,8 +152,18 @@ export default function Connectors({ client }: { client: KurtClient }) {
             </button>
           ))}
         </div>
-        {total > items.length && (
-          <p className="kurt-subtle">Nagpapakita ng {items.length} sa {total.toLocaleString()}. Paghusayin ang paghahanap para makita ang iba.</p>
+        {total > PAGE_SIZE && (
+          <div className="kurt-customize-badge">
+            <button type="button" className="kurt-link-button" onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}>
+              ← Nauna
+            </button>
+            <span className="kurt-subtle">
+              Pahina {page + 1} sa {pageCount} — {items.length} sa {total.toLocaleString()} na apps
+            </span>
+            <button type="button" className="kurt-link-button" onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))} disabled={page >= pageCount - 1}>
+              Susunod →
+            </button>
+          </div>
         )}
       </div>
     </div>
