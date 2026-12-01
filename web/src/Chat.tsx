@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { ApiError, ChatMessage, KurtClient, MediaKind, Tenant } from './api-client/client';
 import Devices from './Devices';
+import Security from './Security';
 
 export default function Chat({
   client,
@@ -19,6 +20,7 @@ export default function Chat({
   const [model, setModel] = useState('');
   const [mode, setMode] = useState<'chat' | MediaKind>('chat');
   const [showDevices, setShowDevices] = useState(false);
+  const [showSecurity, setShowSecurity] = useState(false);
   const chatLog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -87,10 +89,14 @@ export default function Chat({
           <button type="button" className="kurt-link-button" onClick={() => setShowDevices((prev) => !prev)}>
             {showDevices ? 'Itago ang devices' : 'Devices'}
           </button>
+          <button type="button" className="kurt-link-button" onClick={() => setShowSecurity((prev) => !prev)}>
+            {showSecurity ? 'Itago ang security' : 'Security'}
+          </button>
           <button type="button" className="kurt-link-button" onClick={onLogout}>Log out</button>
         </div>
       </div>
       {showDevices && <Devices client={client} />}
+      {showSecurity && <Security client={client} />}
       <div className="kurt-messages" role="log" ref={chatLog}>
         {loading && <p role="status">Loading conversation…</p>}
         {messages.map((message, index) => (

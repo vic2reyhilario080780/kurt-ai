@@ -430,6 +430,96 @@ class AuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 429)
 
 
+class MFATests(unittest.IsolatedAsyncioTestCase):
+    """TOTP enrollment/login/backup-codes/disable, layered on the same
+    account used by AuthTests — login stays password-only until enroll+confirm
+    flip mfa_enabled, matching how an existing account opts in."""
+
+    async def asyncSetUp(self):
+        from kurt.saas.totp import verify_totp
+        self.verify_totp = verify_totp
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.app = App(self.store, FakeGateway())
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        self.account = {'email': 'mfa@example.com', 'password': 'correct horse battery'}
+        signup = await self.client.post('/v1/signup', json=self.account)
+        self.token = signup.json()['token'] if 'token' in signup.json() else None
+        login = await self.client.post('/v1/login', json={**self.account, 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + login.json()['token']}
+
+    def _code_for(self, secret):
+        import time as time_module
+        from kurt.saas.totp import _hotp
+        return _hotp(secret, int(time_module.time() // 30))
+
+    async def _enroll(self):
+        enroll = await self.client.post('/v1/mfa/enroll', json={}, headers=self.auth)
+        self.assertEqual(enroll.status_code, 200)
+        secret = enroll.json()['secret']
+        self.assertIn('otpauth://totp/', enroll.json()['otpauth_uri'])
+        confirm = await self.client.post('/v1/mfa/confirm', json={'code': self._code_for(secret)}, headers=self.auth)
+        self.assertEqual(confirm.status_code, 200, confirm.text)
+        return secret, confirm.json()['backup_codes']
+
+    async def test_status_defaults_to_disabled(self):
+        status = await self.client.get('/v1/mfa/status', headers=self.auth)
+        self.assertEqual(status.json(), {'enabled': False})
+
+    async def test_enroll_confirm_enables_and_requires_code_at_next_login(self):
+        secret, backup_codes = await self._enroll()
+        self.assertEqual(len(backup_codes), 8)
+        status = await self.client.get('/v1/mfa/status', headers=self.auth)
+        self.assertEqual(status.json(), {'enabled': True})
+        no_code = await self.client.post('/v1/login', json={**self.account, 'client': 'bearer'})
+        self.assertEqual(no_code.status_code, 401)
+        self.assertEqual(no_code.json()['error'], 'mfa_required')
+        wrong_code = await self.client.post(
+            '/v1/login', json={**self.account, 'client': 'bearer', 'mfa_code': '000000'})
+        self.assertEqual(wrong_code.status_code, 401)
+        self.assertEqual(wrong_code.json()['error'], 'mfa_invalid')
+        right_code = await self.client.post(
+            '/v1/login', json={**self.account, 'client': 'bearer', 'mfa_code': self._code_for(secret)})
+        self.assertEqual(right_code.status_code, 200, right_code.text)
+
+    async def test_confirm_rejects_wrong_code_and_leaves_mfa_disabled(self):
+        enroll = await self.client.post('/v1/mfa/enroll', json={}, headers=self.auth)
+        bad = await self.client.post('/v1/mfa/confirm', json={'code': '000000'}, headers=self.auth)
+        self.assertEqual(bad.status_code, 400)
+        status = await self.client.get('/v1/mfa/status', headers=self.auth)
+        self.assertEqual(status.json(), {'enabled': False})
+
+    async def test_backup_code_logs_in_once_then_is_rejected(self):
+        secret, backup_codes = await self._enroll()
+        code = backup_codes[0]
+        first = await self.client.post(
+            '/v1/login', json={**self.account, 'client': 'bearer', 'mfa_code': code})
+        self.assertEqual(first.status_code, 200, first.text)
+        second = await self.client.post(
+            '/v1/login', json={**self.account, 'client': 'bearer', 'mfa_code': code})
+        self.assertEqual(second.status_code, 401)
+        self.assertEqual(second.json()['error'], 'mfa_invalid')
+
+    async def test_disable_requires_valid_code_then_login_no_longer_needs_one(self):
+        secret, backup_codes = await self._enroll()
+        wrong = await self.client.post('/v1/mfa/disable', json={'code': '000000'}, headers=self.auth)
+        self.assertEqual(wrong.status_code, 401)
+        right = await self.client.post(
+            '/v1/mfa/disable', json={'code': self._code_for(secret)}, headers=self.auth)
+        self.assertEqual(right.status_code, 200)
+        plain_login = await self.client.post('/v1/login', json={**self.account, 'client': 'bearer'})
+        self.assertEqual(plain_login.status_code, 200, plain_login.text)
+
+    async def test_enroll_is_scoped_to_the_authenticated_tenant(self):
+        other_signup = await self.client.post(
+            '/v1/signup', json={'email': 'other@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        other_auth = {'Authorization': 'Bearer ' + other_signup.json()['token']}
+        await self._enroll()
+        other_status = await self.client.get('/v1/mfa/status', headers=other_auth)
+        self.assertEqual(other_status.json(), {'enabled': False})
+
+
 class DeviceAPITests(unittest.IsolatedAsyncioTestCase):
     """Route-level coverage for Web<->CLI device pairing: pair-code issuance,
     the unauthenticated code-exchange, and the long-poll dispatch/result

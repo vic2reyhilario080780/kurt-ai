@@ -66,6 +66,15 @@ def pair_request(value):
     return {"code": code, "label": label}
 
 
+def mfa_code_request(value):
+    if set(value) != {"code"}:
+        raise ValueError("Expected code only")
+    code = value["code"]
+    if not isinstance(code, str) or not 1 <= len(code) <= 20:
+        raise ValueError("Invalid MFA code")
+    return {"code": code}
+
+
 def device_action_request(value):
     if set(value) != {"task"} or not isinstance(value["task"], str):
         raise ValueError("Expected a text task only")

@@ -100,9 +100,10 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
     return body as T;
   }
 
-  async function authenticate(path: '/v1/signup' | '/v1/login', email: string, password: string) {
-    const payload: { email: string; password: string; client?: 'bearer' } = { email, password };
+  async function authenticate(path: '/v1/signup' | '/v1/login', email: string, password: string, mfaCode?: string) {
+    const payload: { email: string; password: string; client?: 'bearer'; mfa_code?: string } = { email, password };
     if (tokenStore) payload.client = 'bearer';
+    if (mfaCode) payload.mfa_code = mfaCode;
     const result = await request<{ tenant: Tenant; token?: string }>(path, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -113,7 +114,9 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
 
   return {
     signup: (email: string, password: string) => authenticate('/v1/signup', email, password),
-    login: (email: string, password: string) => authenticate('/v1/login', email, password),
+    // Throws ApiError('mfa_required', 401) when the account has 2FA enabled
+    // and no code was supplied yet -- callers should prompt and retry with one.
+    login: (email: string, password: string, mfaCode?: string) => authenticate('/v1/login', email, password, mfaCode),
     logout: async () => {
       const result = await request<{ status: string }>('/v1/logout', { method: 'POST' });
       if (tokenStore) await tokenStore.set(null);
@@ -140,6 +143,15 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
       }),
     pollDeviceAction: (actionId: string) =>
       request<{ action: DeviceAction }>(`/v1/devices/actions/${actionId}`),
+    mfaStatus: () => request<{ enabled: boolean }>('/v1/mfa/status'),
+    mfaEnroll: () =>
+      request<{ secret: string; otpauth_uri: string }>('/v1/mfa/enroll', { method: 'POST', body: '{}' }),
+    mfaConfirm: (code: string) =>
+      request<{ status: string; backup_codes: string[] }>('/v1/mfa/confirm', {
+        method: 'POST', body: JSON.stringify({ code }),
+      }),
+    mfaDisable: (code: string) =>
+      request<{ status: string }>('/v1/mfa/disable', { method: 'POST', body: JSON.stringify({ code }) }),
   };
 }
 

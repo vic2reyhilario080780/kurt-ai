@@ -25,9 +25,10 @@ def cloud_origin(url):
 
 
 class CloudRequestError(RuntimeError):
-    def __init__(self, status):
+    def __init__(self, status, code=None):
         self.status = status
-        super().__init__(f"Hosted request failed (HTTP {status})")
+        self.code = code
+        super().__init__(f"Hosted request failed (HTTP {status})" + (f": {code}" if code else ""))
 
 
 def _request_json(origin, route, payload=None, token=None):
@@ -41,13 +42,20 @@ def _request_json(origin, route, payload=None, token=None):
     with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
         with client.stream("POST" if payload is not None else "GET", origin + route,
                            content=raw, headers=headers) as response:
-            if response.status_code != 200:
-                raise CloudRequestError(response.status_code)
             data = bytearray()
             for chunk in response.iter_bytes():
                 data.extend(chunk)
                 if len(data) > MAX_OUTPUT:
                     raise ValueError("Response too large")
+            if response.status_code != 200:
+                code = None
+                try:
+                    parsed = json.loads(data)
+                    if isinstance(parsed, dict):
+                        code = parsed.get("error")
+                except ValueError:
+                    pass
+                raise CloudRequestError(response.status_code, code)
     return json.loads(data)
 
 
@@ -59,9 +67,12 @@ class CloudClient:
         self._token = token
 
     @classmethod
-    def login(cls, url, email, password):
+    def login(cls, url, email, password, mfa_code=None):
         origin = cloud_origin(url)
-        data = _request_json(origin, "/v1/login", {"email": email, "password": password, "client": "bearer"})
+        payload = {"email": email, "password": password, "client": "bearer"}
+        if mfa_code:
+            payload["mfa_code"] = mfa_code
+        data = _request_json(origin, "/v1/login", payload)
         if not isinstance(data, dict) or not isinstance(data.get("tenant"), dict):
             raise ValueError("Invalid hosted account response")
         return cls(origin, data.get("token")), scrub(data["tenant"], (password, data["token"]))
@@ -71,7 +82,8 @@ class CloudClient:
         if active() and payload is not None and route in ("/v1/chat", "/v1/conversation"):
             from kurt.billing import WalletError
             raise WalletError('legacy_cloud_chat_not_metered_use_wallet_routed_chat',403)
-        if route not in ("/v1/me", "/v1/chat", "/v1/conversation", "/v1/native/run"):
+        if route not in ("/v1/me", "/v1/chat", "/v1/conversation", "/v1/native/run",
+                          "/v1/mfa/status", "/v1/mfa/enroll", "/v1/mfa/confirm", "/v1/mfa/disable"):
             raise ValueError("Unknown hosted route")
         return scrub(_request_json(self.url, route, payload, self._token), (self._token,))
 
@@ -128,10 +140,52 @@ def register_commands(app):
             origin = cloud_origin(url or os.environ.get("KURT_CLOUD_URL") or typer.prompt("Kurt HTTPS URL"))
             account = email or typer.prompt("Email")
             password = typer.prompt("Password", hide_input=True)
-            session, tenant = CloudClient.login(origin, account, password)
+            try:
+                session, tenant = CloudClient.login(origin, account, password)
+            except CloudRequestError as exc:
+                if exc.status == 401 and exc.code == "mfa_required":
+                    code = typer.prompt("2FA code (or backup code)")
+                    session, tenant = CloudClient.login(origin, account, password, mfa_code=code)
+                else:
+                    raise
             session.save()
             return {"status": "signed_in", "tenant": tenant}
         emit(request)
+
+    mfa = typer.Typer(help="Manage two-factor authentication (TOTP) for your Kurt account")
+    cloud.add_typer(mfa, name="mfa")
+
+    @mfa.command("enable")
+    def mfa_enable():
+        """Start TOTP enrollment: add the printed secret to an authenticator
+        app (Google Authenticator, Authy, 1Password, ...), then confirm with
+        the 6-digit code it generates."""
+        def request():
+            session = from_env()
+            enrollment = session.request("/v1/mfa/enroll", {})
+            typer.echo(f"Secret (manual entry): {enrollment['secret']}")
+            typer.echo(f"Or add this URI to your authenticator app: {enrollment['otpauth_uri']}")
+            code = typer.prompt("Enter the 6-digit code from your app to confirm")
+            confirmation = session.request("/v1/mfa/confirm", {"code": code})
+            typer.echo("Save these one-time backup codes somewhere safe — each works once if you lose your device:")
+            for backup_code in confirmation["backup_codes"]:
+                typer.echo(f"  {backup_code}")
+            return {"status": confirmation["status"]}
+        emit(request)
+
+    @mfa.command("disable")
+    def mfa_disable():
+        """Turn off two-factor authentication for this account."""
+        def request():
+            session = from_env()
+            code = typer.prompt("Enter a current 2FA code or backup code to confirm disabling")
+            return session.request("/v1/mfa/disable", {"code": code})
+        emit(request)
+
+    @mfa.command("status")
+    def mfa_status():
+        """Check whether two-factor authentication is enabled."""
+        emit(lambda: from_env().request("/v1/mfa/status"))
 
     @cloud.command("logout")
     def logout():

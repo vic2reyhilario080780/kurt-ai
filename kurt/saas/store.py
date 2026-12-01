@@ -56,6 +56,12 @@ class Store:
                 db.execute("ALTER TABLE tokens ADD COLUMN device_id TEXT")
             except sqlite3.OperationalError:
                 pass  # Column already added by an earlier run.
+            for column in ("mfa_secret TEXT", "mfa_pending_secret TEXT",
+                            "mfa_enabled INTEGER NOT NULL DEFAULT 0", "mfa_backup_codes TEXT"):
+                try:
+                    db.execute(f"ALTER TABLE accounts ADD COLUMN {column}")
+                except sqlite3.OperationalError:
+                    pass  # Column already added by an earlier run.
 
     @contextmanager
     def db(self):
@@ -137,7 +143,8 @@ class Store:
         with self.db() as db:
             try:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute("INSERT INTO accounts VALUES(?,?,?,?,?)", (str(uuid.uuid4()), email, password_hash, tenant, now))
+                db.execute("INSERT INTO accounts(id,email,password_hash,tenant,created) VALUES(?,?,?,?,?)",
+                           (str(uuid.uuid4()), email, password_hash, tenant, now))
                 db.commit()
             except sqlite3.IntegrityError:
                 db.rollback()
@@ -146,8 +153,75 @@ class Store:
 
     def account_by_email(self, email):
         with self.db() as db:
-            row = db.execute("SELECT id, email, password_hash, tenant FROM accounts WHERE email=?", (email,)).fetchone()
+            row = db.execute(
+                "SELECT id, email, password_hash, tenant, mfa_enabled, mfa_secret FROM accounts WHERE email=?",
+                (email,)).fetchone()
         return dict(row) if row else None
+
+    def account_by_tenant(self, tenant):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT id, email, password_hash, tenant, mfa_enabled, mfa_secret FROM accounts WHERE tenant=?",
+                (tenant,)).fetchone()
+        return dict(row) if row else None
+
+    def begin_mfa_enrollment(self, tenant, secret):
+        """Stash a not-yet-active secret; a later confirm_mfa_enrollment()
+        call (proving the caller's authenticator app has it) promotes it to
+        mfa_secret. Overwrites any prior pending secret (e.g. an abandoned
+        enrollment, or re-scanning the QR code)."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("UPDATE accounts SET mfa_pending_secret=? WHERE tenant=?", (secret, tenant))
+            if cursor.rowcount == 0:
+                db.rollback()
+                raise Denied(404, "account_not_found")
+            db.commit()
+
+    def mfa_pending_secret(self, tenant):
+        with self.db() as db:
+            row = db.execute("SELECT mfa_pending_secret FROM accounts WHERE tenant=?", (tenant,)).fetchone()
+        if row is None or not row["mfa_pending_secret"]:
+            raise Denied(400, "mfa_not_pending")
+        return row["mfa_pending_secret"]
+
+    def enable_mfa(self, tenant, backup_code_hashes):
+        """Promote the pending secret (set by begin_mfa_enrollment) to
+        active and store the one-time backup-code hashes. No-op guard:
+        requires a pending secret to exist, so a caller can't accidentally
+        re-enable with a stale/already-consumed secret."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                """UPDATE accounts SET mfa_secret=mfa_pending_secret, mfa_enabled=1,
+                   mfa_pending_secret=NULL, mfa_backup_codes=?
+                   WHERE tenant=? AND mfa_pending_secret IS NOT NULL""",
+                (json.dumps(backup_code_hashes), tenant))
+            if cursor.rowcount == 0:
+                db.rollback()
+                raise Denied(400, "mfa_not_pending")
+            db.commit()
+
+    def disable_mfa(self, tenant):
+        with self.db() as db:
+            db.execute(
+                "UPDATE accounts SET mfa_enabled=0, mfa_secret=NULL, mfa_pending_secret=NULL, mfa_backup_codes=NULL WHERE tenant=?",
+                (tenant,))
+
+    def consume_backup_code(self, tenant, code_hash):
+        """Single-use: a matching hash is immediately removed from the
+        stored list, same spirit as consume_pairing_code()."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT mfa_backup_codes FROM accounts WHERE tenant=?", (tenant,)).fetchone()
+            codes = json.loads(row["mfa_backup_codes"]) if row and row["mfa_backup_codes"] else []
+            if code_hash not in codes:
+                db.rollback()
+                return False
+            codes.remove(code_hash)
+            db.execute("UPDATE accounts SET mfa_backup_codes=? WHERE tenant=?", (json.dumps(codes), tenant))
+            db.commit()
+            return True
 
     def _identity(self, db, token):
         if not isinstance(token, str) or not 40 <= len(token) <= 100:

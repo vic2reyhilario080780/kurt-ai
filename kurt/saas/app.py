@@ -7,6 +7,8 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
+import secrets
 import time
 import uuid
 
@@ -15,9 +17,22 @@ from .auth import hash_password, valid_email, valid_password, verify_password
 from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
 from .protocol import (MAX_BODY, MAX_OUTPUT, chat_request, decode, device_action_request,
-                        native_request, pair_request, recent_chat, scrub)
+                        mfa_code_request, native_request, pair_request, recent_chat, scrub)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
+from .totp import generate_secret, provisioning_uri, verify_totp
+
+MFA_BACKUP_CODES = 8
+
+
+def _mfa_code_ok(store, tenant, mfa_secret, code):
+    """A TOTP code or an unused backup code, either proves the second
+    factor. Backup codes are normalized to digits-only so the UI's
+    "12345-67890" display format and a bare "1234567890" paste both work."""
+    digits_only = re.sub(r"\D", "", code)
+    if verify_totp(mfa_secret, digits_only):
+        return True
+    return store.consume_backup_code(tenant, Store.digest(digits_only))
 
 DEVICE_POLL_SECONDS = 25
 
@@ -120,13 +135,20 @@ class App:
                     set_cookie, status, result = _issue_session(self.store, token, data.get("client", "cookie"))
                 elif path == "/v1/login" and method == "POST":
                     data = await self._read_json(receive, headers)
-                    if not {"email", "password"} <= set(data) <= {"email", "password", "client"} \
-                            or data.get("client", "cookie") not in ("cookie", "bearer"):
+                    if not {"email", "password"} <= set(data) <= {"email", "password", "client", "mfa_code"} \
+                            or data.get("client", "cookie") not in ("cookie", "bearer") \
+                            or ("mfa_code" in data and not isinstance(data["mfa_code"], str)):
                         raise Denied(400, "invalid_login")
                     self.store.check_rate_limit("login:" + _client_ip(scope), 300, 30)
                     account = self.store.account_by_email(data["email"]) if valid_email(data["email"]) else None
                     if account is None or not verify_password(data["password"], account["password_hash"]):
                         raise Denied(401, "invalid_credentials")
+                    if account["mfa_enabled"]:
+                        code = data.get("mfa_code")
+                        if not code:
+                            raise Denied(401, "mfa_required")
+                        if not _mfa_code_ok(self.store, account["tenant"], account["mfa_secret"], code):
+                            raise Denied(401, "mfa_invalid")
                     token = self.store.issue_token(account["tenant"], SESSION_DAYS)
                     set_cookie, status, result = _issue_session(self.store, token, data.get("client", "cookie"))
                 elif path == "/v1/logout" and method == "POST":
@@ -232,6 +254,39 @@ class App:
                         plan, days = iap.plan_for_product(product_id)
                         self.store.grant(plan, days, tenant=identity["id"])
                         status, result = 200, {"tenant": self.store.identity(token)}
+
+                    elif path == "/v1/mfa/status" and method == "GET":
+                        account = self.store.account_by_tenant(identity["id"])
+                        status, result = 200, {"enabled": bool(account and account["mfa_enabled"])}
+
+                    elif path == "/v1/mfa/enroll" and method == "POST":
+                        # No input fields -- ignore any body, same as /v1/logout.
+                        secret = generate_secret()
+                        self.store.begin_mfa_enrollment(identity["id"], secret)
+                        account = self.store.account_by_tenant(identity["id"])
+                        status, result = 200, {"secret": secret, "otpauth_uri": provisioning_uri(secret, account["email"])}
+
+                    elif path == "/v1/mfa/confirm" and method == "POST":
+                        data = mfa_code_request(await self._read_json(receive, headers))
+                        pending_secret = self.store.mfa_pending_secret(identity["id"])
+                        if not verify_totp(pending_secret, re.sub(r"\D", "", data["code"])):
+                            raise Denied(400, "invalid_code")
+                        backup_codes = [f"{secrets.randbelow(10**10):010d}" for _ in range(MFA_BACKUP_CODES)]
+                        self.store.enable_mfa(identity["id"], [Store.digest(code) for code in backup_codes])
+                        status, result = 200, {
+                            "status": "enabled",
+                            "backup_codes": [f"{code[:5]}-{code[5:]}" for code in backup_codes],
+                        }
+
+                    elif path == "/v1/mfa/disable" and method == "POST":
+                        data = mfa_code_request(await self._read_json(receive, headers))
+                        account = self.store.account_by_tenant(identity["id"])
+                        if not (account and account["mfa_enabled"]):
+                            raise Denied(400, "mfa_not_enabled")
+                        if not _mfa_code_ok(self.store, identity["id"], account["mfa_secret"], data["code"]):
+                            raise Denied(401, "invalid_code")
+                        self.store.disable_mfa(identity["id"])
+                        status, result = 200, {"status": "disabled"}
 
                     elif path == "/v1/devices" and method == "GET":
                         status, result = 200, {"devices": self.store.list_devices(identity["id"])}

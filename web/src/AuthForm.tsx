@@ -8,6 +8,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_login: 'Tsekin ang email at password.',
   rate_limited: 'Sobra-sobra na ang attempts — subukan ulit mamaya.',
   network_error: 'Hindi ma-reach ang server. Tumatakbo ba ang kurt.saas.app lokal?',
+  mfa_invalid: 'Mali ang 2FA code. Subukan ulit.',
 };
 
 function friendlyError(error: unknown): string {
@@ -27,6 +28,8 @@ export default function AuthForm({
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [needsMfa, setNeedsMfa] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,13 +38,54 @@ export default function AuthForm({
     setBusy(true);
     setError(null);
     try {
-      const response = mode === 'login' ? await client.login(email, password) : await client.signup(email, password);
+      const response =
+        mode === 'login' ? await client.login(email, password, needsMfa ? mfaCode : undefined) : await client.signup(email, password);
       onAuthenticated(response.tenant);
     } catch (submitError) {
-      setError(friendlyError(submitError));
+      if (submitError instanceof ApiError && submitError.code === 'mfa_required') {
+        setNeedsMfa(true);
+      } else {
+        setError(friendlyError(submitError));
+      }
     } finally {
       setBusy(false);
     }
+  }
+
+  if (needsMfa) {
+    return (
+      <div className="kurt-card">
+        <h2>2FA code</h2>
+        <p>Ilagay ang code mula sa authenticator app mo (o isang backup code).</p>
+        {error && <div className="kurt-error">{error}</div>}
+        <form onSubmit={handleSubmit}>
+          <input
+            className="kurt-field"
+            placeholder="123456"
+            value={mfaCode}
+            onChange={(event) => setMfaCode(event.target.value)}
+            autoFocus
+            required
+          />
+          <button className="kurt-button" type="submit" disabled={busy}>
+            {busy ? 'Please wait…' : 'Verify'}
+          </button>
+        </form>
+        <p>
+          <button
+            type="button"
+            className="kurt-link-button"
+            onClick={() => {
+              setNeedsMfa(false);
+              setMfaCode('');
+              setError(null);
+            }}
+          >
+            Bumalik
+          </button>
+        </p>
+      </div>
+    );
   }
 
   return (
