@@ -303,7 +303,10 @@ class App:
                         status, result = 200, {"status": "disconnected"}
 
                     elif path == "/v1/zapier/status" and method == "GET":
-                        status, result = 200, {"connected": bool(self.store.get_zapier_tokens(identity["id"]))}
+                        zapier = self.store.get_zapier_tokens(identity["id"])
+                        status, result = 200, {"connected": bool(zapier),
+                                               "tools": [{"name": t["name"], "description": t["description"]}
+                                                         for t in zapier["tools"]] if zapier else []}
 
                     elif path == "/v1/zapier/connect" and method == "POST":
                         if not self._zapier_client_id or not self._zapier_redirect_uri:

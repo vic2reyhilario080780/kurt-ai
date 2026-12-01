@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Nakikita na ang listahan ng Zapier apps/tools pagkatapos ikonekta (Claude Code)
+- Ano: `/v1/zapier/status` ngayon ay nagbabalik din ng `tools` (name + description) bukod sa `connected` — dating connected-boolean lang, walang paraan makita kung ano talaga ang mga tools/apps na nakonekta. Bagong "Tingnan ang mga apps" toggle sa Zapier card sa Connectors page na nagpapakita ng buong listahan.
+- Bakit: Tinanong ng user paano makikita ang mga app ng Zapier — wala talagang UI dati para dito, `tool_count` number lang ang nakikita noong una'y nag-connect.
+- Validation: 742/742 tests pasado (3 na-update para sa bagong `{connected, tools}` shape). Live-verified sa staging domain: `{"connected": false, "tools": []}`. Na-deploy ang backend at web build.
+
 ## 2026-12-01 — n8n bring-your-own MCP server connect (Claude Code)
 - Ano: Bagong `/v1/n8n/connect|status|key` routes — bring-your-own URL *at* bring-your-own optional Bearer token, dahil walang iisang hosted gateway ang n8n gaya ng Composio/Zapier (bawat tenant ang may sariling n8n instance). I-se-setup ng user ang kanyang sariling `MCP Server Trigger` node sa n8n, i-paste ang URL na nabuo nito (hal. `https://their-n8n:5678/mcp/abc123`) kasama ang optional Bearer token sa bagong "n8n" card sa Connectors page.
 - Ano: SSRF protection bago mag-probe: `validate_public_url()` (dating `_validate_public_url` sa `kurt/core/web_browse.py`, inilabas bilang public function para magamit cross-module) — tinatanggihan ang loopback/private/link-local/reserved addresses (kasama ang cloud metadata endpoints) bago tangkaing i-connect ang user-supplied URL, dahil hindi ito fixed/server-controlled na URL gaya ng Composio/Zapier.

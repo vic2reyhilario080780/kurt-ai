@@ -29,9 +29,13 @@ export default function Connectors({ client }: { client: KurtClient }) {
   const [zapierConnected, setZapierConnected] = useState<boolean | null>(null);
   const [zapierBusy, setZapierBusy] = useState(false);
   const [zapierError, setZapierError] = useState<string | null>(null);
+  const [zapierTools, setZapierTools] = useState<{ name: string; description: string }[]>([]);
+  const [showZapierTools, setShowZapierTools] = useState(false);
 
   useEffect(() => {
-    client.zapierStatus().then(({ connected: isConnected }) => setZapierConnected(isConnected)).catch(() => setZapierConnected(false));
+    client.zapierStatus()
+      .then(({ connected: isConnected, tools }) => { setZapierConnected(isConnected); setZapierTools(tools); })
+      .catch(() => setZapierConnected(false));
   }, [client]);
 
   async function connectZapier() {
@@ -45,9 +49,10 @@ export default function Connectors({ client }: { client: KurtClient }) {
       const poll = setInterval(async () => {
         attempts += 1;
         try {
-          const { connected: isConnected } = await client.zapierStatus();
+          const { connected: isConnected, tools } = await client.zapierStatus();
           if (isConnected) {
             setZapierConnected(true);
+            setZapierTools(tools);
             setZapierBusy(false);
             clearInterval(poll);
           } else if (attempts >= 60) {
@@ -71,6 +76,7 @@ export default function Connectors({ client }: { client: KurtClient }) {
     try {
       await client.disconnectZapier();
       setZapierConnected(false);
+      setZapierTools([]);
     } catch {
       setZapierError('Hindi na-disconnect.');
     } finally {
@@ -259,12 +265,27 @@ export default function Connectors({ client }: { client: KurtClient }) {
         </p>
         {zapierError && <div className="kurt-error">{zapierError}</div>}
         {zapierConnected === null ? null : zapierConnected ? (
-          <div className="kurt-device-row">
-            <p>✅ Konektado sa Zapier.</p>
-            <button type="button" className="kurt-link-button" onClick={disconnectZapier} disabled={zapierBusy}>
-              I-disconnect
-            </button>
-          </div>
+          <>
+            <div className="kurt-device-row">
+              <p>✅ Konektado sa Zapier — {zapierTools.length} apps/tools ang magagamit ni Kurt.</p>
+              <button type="button" className="kurt-link-button" onClick={() => setShowZapierTools((prev) => !prev)}>
+                {showZapierTools ? 'Itago' : 'Tingnan ang mga apps'}
+              </button>
+              <button type="button" className="kurt-link-button" onClick={disconnectZapier} disabled={zapierBusy}>
+                I-disconnect
+              </button>
+            </div>
+            {showZapierTools && (
+              <div className="kurt-connector-list">
+                {zapierTools.map((tool) => (
+                  <div key={tool.name} className="kurt-connector-row">
+                    <strong>{tool.name}</strong>
+                    {tool.description && <span className="kurt-subtle">{tool.description}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         ) : (
           <div className="kurt-device-row">
             <button className="kurt-button" type="button" onClick={connectZapier} disabled={zapierBusy}>

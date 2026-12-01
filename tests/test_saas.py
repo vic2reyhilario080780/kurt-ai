@@ -764,7 +764,8 @@ class ZapierOAuthTests(unittest.IsolatedAsyncioTestCase):
         self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
 
     async def test_status_defaults_to_disconnected(self):
-        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(), {'connected': False})
+        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(),
+                          {'connected': False, 'tools': []})
 
     async def test_connect_requires_server_configuration(self):
         unconfigured = App(Store(self.tmp.name), RecordingGateway())
@@ -808,7 +809,8 @@ class ZapierOAuthTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {'status': 'connected', 'tool_count': 1})
-        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(), {'connected': True})
+        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(),
+                          {'connected': True, 'tools': [{'name': 'ZAP_SEND_SLACK_MESSAGE', 'description': 'Send a Slack message'}]})
 
     async def test_callback_state_is_single_use(self):
         from kurt.core.mcp_client import MCPTool
@@ -833,7 +835,8 @@ class ZapierOAuthTests(unittest.IsolatedAsyncioTestCase):
             await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
         deleted = await self.client.delete('/v1/zapier/key', headers=self.auth)
         self.assertEqual(deleted.status_code, 200)
-        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(), {'connected': False})
+        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(),
+                          {'connected': False, 'tools': []})
 
     async def test_zapier_tools_are_threaded_into_the_gateway_chat_call(self):
         from kurt.core.mcp_client import MCPTool
