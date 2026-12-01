@@ -18,8 +18,8 @@ from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
 from .protocol import (MAX_BODY, MAX_OUTPUT, catalog_request, chat_request, composio_connect_request,
                         composio_key_request, composio_toolkit_search_request, connector_request, decode,
-                        device_action_request, memory_request, mfa_code_request, native_request, pair_request,
-                        recent_chat, scrub, thread_title_request)
+                        device_action_request, memory_request, mfa_code_request, n8n_connect_request,
+                        native_request, pair_request, recent_chat, scrub, thread_title_request)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
 from .totp import generate_secret, provisioning_uri, verify_totp
@@ -121,6 +121,11 @@ class App:
                 connections.append({"name": "zapier", "url": zapier_oauth.MCP_URL,
                                     "headers": {"Authorization": f"Bearer {access_token}"},
                                     "tools": zapier["tools"]})
+        n8n = self.store.get_n8n_connection(tenant)
+        if n8n:
+            connections.append({"name": "n8n", "url": n8n["url"],
+                                "headers": {"Authorization": f"Bearer {n8n['token']}"} if n8n["token"] else {},
+                                "tools": n8n["tools"]})
         return connections
 
     async def __call__(self, scope, receive, send):
@@ -313,6 +318,32 @@ class App:
 
                     elif path == "/v1/zapier/key" and method == "DELETE":
                         self.store.clear_zapier(identity["id"])
+                        status, result = 200, {"status": "disconnected"}
+
+                    elif path == "/v1/n8n/status" and method == "GET":
+                        status, result = 200, {"connected": bool(self.store.get_n8n_connection(identity["id"]))}
+
+                    elif path == "/v1/n8n/connect" and method == "POST":
+                        data = n8n_connect_request(await self._read_json(receive, headers))
+                        from kurt.core.web_browse import validate_public_url
+                        try:
+                            validate_public_url(data["url"])
+                        except ValueError:
+                            raise Denied(400, "n8n_url_rejected")
+                        from kurt.core.mcp_client import MCPConnection, probe_connection
+                        headers_out = {"Authorization": f"Bearer {data['token']}"} if data["token"] else {}
+                        conn = MCPConnection(name="n8n", transport="http", url=data["url"], headers=headers_out)
+                        try:
+                            tools = await probe_connection(conn)
+                        except Exception:
+                            raise Denied(400, "invalid_n8n_connection")
+                        tool_dicts = [{"name": t.name, "description": t.description, "input_schema": t.input_schema}
+                                      for t in tools]
+                        self.store.set_n8n_connection(identity["id"], data["url"], data["token"], tool_dicts)
+                        status, result = 200, {"status": "connected", "tool_count": len(tool_dicts)}
+
+                    elif path == "/v1/n8n/key" and method == "DELETE":
+                        self.store.clear_n8n(identity["id"])
                         status, result = 200, {"status": "disconnected"}
 
                     elif path == "/v1/composio/toolkits" and method == "POST":

@@ -817,7 +817,7 @@ class NativeToolRouter:
     MAX_RETRY_AFTER_SECONDS = 65.0
     # search_web hits fixed external search endpoints (no user-controlled
     # target, no SSRF surface). read_webpage takes an arbitrary user URL, so
-    # it's only safe here because web_browse.py's _validate_public_url blocks
+    # it's only safe here because web_browse.py's validate_public_url blocks
     # loopback/private/link-local targets (incl. cloud metadata) for both the
     # initial URL and every redirect hop.
     HOSTED_TOOLS = frozenset({"list_skills", "load_skill", "search_native", "inspect_native", "world_news",

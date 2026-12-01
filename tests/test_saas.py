@@ -869,6 +869,90 @@ class ZapierOAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connections[0]['headers'], {'Authorization': 'Bearer fresh_token'})
 
 
+class N8nConnectionTests(unittest.IsolatedAsyncioTestCase):
+    """Unlike Composio/Zapier, n8n has no single hosted MCP gateway -- each
+    tenant exposes their own via an MCP Server Trigger node in their own
+    n8n instance (http(s)://<their-host>/mcp/<path>, optional Bearer auth).
+    So /v1/n8n/connect is bring-your-own URL *and* token: it SSRF-checks the
+    URL (kurt.core.web_browse.validate_public_url) before probing it."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.gateway = RecordingGateway()
+        self.app = App(self.store, self.gateway)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        signup = await self.client.post(
+            '/v1/signup', json={'email': 'n8n@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+
+    async def test_status_defaults_to_disconnected(self):
+        self.assertEqual((await self.client.get('/v1/n8n/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_a_private_or_local_url_is_rejected_before_probing(self):
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock) as probe:
+            response = await self.client.post(
+                '/v1/n8n/connect', json={'url': 'http://127.0.0.1:5678/mcp/abc', 'token': ''}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'n8n_url_rejected')
+        probe.assert_not_called()
+
+    async def test_saving_an_unreachable_url_is_rejected_and_nothing_persists(self):
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock, side_effect=RuntimeError('boom')):
+            response = await self.client.post(
+                '/v1/n8n/connect', json={'url': 'https://example.com/mcp/abc', 'token': ''}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'invalid_n8n_connection')
+        self.assertEqual((await self.client.get('/v1/n8n/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_connecting_with_a_bearer_token_probes_and_persists_tool_schemas(self):
+        from kurt.core.mcp_client import MCPConnection, MCPTool
+        fake_tools = [MCPTool(name='Custom_n8n_Workflow_Tool', description='Run my workflow', input_schema={})]
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock, return_value=fake_tools) as probe:
+            response = await self.client.post(
+                '/v1/n8n/connect', json={'url': 'https://example.com/mcp/abc', 'token': 'n8n-secret'},
+                headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'status': 'connected', 'tool_count': 1})
+        self.assertEqual((await self.client.get('/v1/n8n/status', headers=self.auth)).json(), {'connected': True})
+        conn: MCPConnection = probe.call_args[0][0]
+        self.assertEqual(conn.url, 'https://example.com/mcp/abc')
+        self.assertEqual(conn.headers, {'Authorization': 'Bearer n8n-secret'})
+
+    async def test_connecting_without_a_token_sends_no_authorization_header(self):
+        from kurt.core.mcp_client import MCPConnection, MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]) as probe:
+            await self.client.post('/v1/n8n/connect', json={'url': 'https://example.com/mcp/abc'}, headers=self.auth)
+        conn: MCPConnection = probe.call_args[0][0]
+        self.assertEqual(conn.headers, {})
+
+    async def test_disconnect_clears_the_connection(self):
+        from kurt.core.mcp_client import MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.post('/v1/n8n/connect', json={'url': 'https://example.com/mcp/abc'}, headers=self.auth)
+        deleted = await self.client.delete('/v1/n8n/key', headers=self.auth)
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual((await self.client.get('/v1/n8n/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_connected_tools_are_threaded_into_the_gateway_chat_call(self):
+        from kurt.core.mcp_client import MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='Custom_n8n_Workflow_Tool', description='', input_schema={})]):
+            await self.client.post(
+                '/v1/n8n/connect', json={'url': 'https://example.com/mcp/abc', 'token': 'n8n-secret'},
+                headers=self.auth)
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        connections = self.gateway.kwargs_calls[-1]['mcp_connections']
+        self.assertEqual(connections[0]['name'], 'n8n')
+        self.assertEqual(connections[0]['url'], 'https://example.com/mcp/abc')
+        self.assertEqual(connections[0]['headers'], {'Authorization': 'Bearer n8n-secret'})
+        self.assertEqual(connections[0]['tools'][0]['name'], 'Custom_n8n_Workflow_Tool')
+
+
 class CatalogAndConnectorsTests(unittest.IsolatedAsyncioTestCase):
     """Read-only browse/search over the two existing CLI catalogs: 30,000
     native CSV/JSON workflow recipes (runtime.search(), already usable via

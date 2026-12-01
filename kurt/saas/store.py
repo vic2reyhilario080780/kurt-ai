@@ -74,7 +74,8 @@ class Store:
                             "mfa_enabled INTEGER NOT NULL DEFAULT 0", "mfa_backup_codes TEXT",
                             "memory TEXT", "composio_key TEXT", "composio_tools TEXT",
                             "zapier_access_token TEXT", "zapier_refresh_token TEXT",
-                            "zapier_token_expires REAL", "zapier_tools TEXT"):
+                            "zapier_token_expires REAL", "zapier_tools TEXT",
+                            "n8n_url TEXT", "n8n_token TEXT", "n8n_tools TEXT"):
                 try:
                     db.execute(f"ALTER TABLE accounts ADD COLUMN {column}")
                 except sqlite3.OperationalError:
@@ -221,6 +222,34 @@ class Store:
     def clear_composio_key(self, tenant):
         with self.db() as db:
             db.execute("UPDATE accounts SET composio_key=NULL, composio_tools=NULL WHERE tenant=?", (tenant,))
+
+    def set_n8n_connection(self, tenant, url, token, tools):
+        """Unlike Composio/Zapier, n8n has no single hosted gateway -- each
+        tenant's own n8n instance exposes its own MCP Server Trigger URL
+        (see kurt/saas/app.py's /v1/n8n/connect), so both the URL and the
+        optional bearer token are tenant-supplied and stored here."""
+        encrypted_token = self._fernet.encrypt(token.encode()).decode() if token else None
+        with self.db() as db:
+            db.execute("UPDATE accounts SET n8n_url=?, n8n_token=?, n8n_tools=? WHERE tenant=?",
+                       (url, encrypted_token, json.dumps(tools), tenant))
+
+    def get_n8n_connection(self, tenant):
+        with self.db() as db:
+            row = db.execute("SELECT n8n_url, n8n_token, n8n_tools FROM accounts WHERE tenant=?", (tenant,)).fetchone()
+        if row is None or not row["n8n_url"]:
+            return None
+        token = None
+        if row["n8n_token"]:
+            from cryptography.fernet import InvalidToken
+            try:
+                token = self._fernet.decrypt(row["n8n_token"].encode()).decode()
+            except InvalidToken:
+                return None
+        return {"url": row["n8n_url"], "token": token, "tools": json.loads(row["n8n_tools"] or "[]")}
+
+    def clear_n8n(self, tenant):
+        with self.db() as db:
+            db.execute("UPDATE accounts SET n8n_url=NULL, n8n_token=NULL, n8n_tools=NULL WHERE tenant=?", (tenant,))
 
     def create_oauth_pending(self, tenant, state, code_verifier, ttl_seconds=600):
         """Bridges the gap between /v1/zapier/connect (authenticated, same

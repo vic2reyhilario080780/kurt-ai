@@ -325,7 +325,7 @@ def _ddg_scrape(query: str, max_results: int = 5) -> list[dict]:
 MAX_FETCH_BYTES = 2 * 1024 * 1024
 
 
-def _validate_public_url(url: str) -> None:
+def validate_public_url(url: str) -> None:
     """Reject anything that isn't a plain public HTTP(S) URL -- blocks SSRF
     against loopback/private/link-local addresses (incl. cloud metadata
     endpoints like 169.254.169.254) both for the initial URL and, via the
@@ -354,9 +354,9 @@ def read_page(url: str, extract_text: bool = True) -> BrowseResult:
     from kurt.utils.security import redact
     status, content_type = 0, ""
     try:
-        _validate_public_url(url)
+        validate_public_url(url)
         with httpx.Client(timeout=15, follow_redirects=True, max_redirects=5,
-                          event_hooks={"request": [lambda request: _validate_public_url(str(request.url))]}) as client:
+                          event_hooks={"request": [lambda request: validate_public_url(str(request.url))]}) as client:
             with client.stream("GET", url, headers={"User-Agent": "Kurt/3 WebReader"}) as response:
                 status = response.status_code
                 response.raise_for_status()

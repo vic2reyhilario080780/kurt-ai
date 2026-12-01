@@ -1,11 +1,11 @@
 """SSRF guard for read_webpage/read_page: a hosted chat session must not be
 able to use this tool to probe the server's own loopback/private network or
-cloud metadata endpoint (see kurt/core/web_browse.py's _validate_public_url)."""
+cloud metadata endpoint (see kurt/core/web_browse.py's validate_public_url)."""
 import socket
 import unittest
 from unittest.mock import patch
 
-from kurt.core.web_browse import _validate_public_url
+from kurt.core.web_browse import validate_public_url
 
 
 def _fake_addrinfo(ip):
@@ -16,7 +16,7 @@ class SSRFGuardTests(unittest.TestCase):
     def test_rejects_non_http_scheme_or_embedded_credentials(self):
         for url in ('ftp://example.com/file', 'http://user:pass@example.com/', 'not-a-url'):
             with self.assertRaises(ValueError):
-                _validate_public_url(url)
+                validate_public_url(url)
 
     def test_rejects_loopback_link_local_and_private_addresses(self):
         cases = {
@@ -29,16 +29,16 @@ class SSRFGuardTests(unittest.TestCase):
         for url, ip in cases.items():
             with patch('socket.getaddrinfo', return_value=_fake_addrinfo(ip)):
                 with self.assertRaises(ValueError, msg=url):
-                    _validate_public_url(url)
+                    validate_public_url(url)
 
     def test_allows_public_address(self):
         with patch('socket.getaddrinfo', return_value=_fake_addrinfo('93.184.216.34')):
-            _validate_public_url('https://example.com/')  # must not raise
+            validate_public_url('https://example.com/')  # must not raise
 
     def test_unresolvable_host_is_rejected(self):
         with patch('socket.getaddrinfo', side_effect=socket.gaierror('nope')):
             with self.assertRaises(ValueError):
-                _validate_public_url('https://no-such-host.invalid/')
+                validate_public_url('https://no-such-host.invalid/')
 
     def test_redirect_hop_is_revalidated_by_the_httpx_event_hook(self):
         from kurt.core.web_browse import read_page

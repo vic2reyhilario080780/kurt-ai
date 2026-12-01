@@ -78,6 +78,50 @@ export default function Connectors({ client }: { client: KurtClient }) {
     }
   }
 
+  // n8n has no single hosted gateway (unlike Composio/Zapier) -- each tenant
+  // exposes their own via an MCP Server Trigger node in their own n8n
+  // instance, so this is bring-your-own URL *and* optional bearer token
+  // (see kurt/saas/app.py's /v1/n8n/connect, SSRF-checked server-side).
+  const [n8nConnected, setN8nConnected] = useState<boolean | null>(null);
+  const [n8nUrl, setN8nUrl] = useState('');
+  const [n8nToken, setN8nToken] = useState('');
+  const [n8nError, setN8nError] = useState<string | null>(null);
+  const [n8nBusy, setN8nBusy] = useState(false);
+
+  useEffect(() => {
+    client.n8nStatus().then(({ connected: isConnected }) => setN8nConnected(isConnected)).catch(() => setN8nConnected(false));
+  }, [client]);
+
+  async function connectN8n(event: FormEvent) {
+    event.preventDefault();
+    if (!n8nUrl.trim() || n8nBusy) return;
+    setN8nBusy(true);
+    setN8nError(null);
+    try {
+      await client.connectN8n(n8nUrl.trim(), n8nToken.trim());
+      setN8nConnected(true);
+      setN8nUrl('');
+      setN8nToken('');
+    } catch {
+      setN8nError('Hindi na-reach ang MCP server URL na iyan — siguraduhing tama ang URL mula sa MCP Server Trigger node mo at naka-enable ang N8N_MCP_ACCESS_ENABLED sa n8n instance mo.');
+    } finally {
+      setN8nBusy(false);
+    }
+  }
+
+  async function disconnectN8n() {
+    setN8nBusy(true);
+    setN8nError(null);
+    try {
+      await client.disconnectN8n();
+      setN8nConnected(false);
+    } catch {
+      setN8nError('Hindi na-disconnect.');
+    } finally {
+      setN8nBusy(false);
+    }
+  }
+
   const PAGE_SIZE = 60;
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
@@ -230,6 +274,47 @@ export default function Connectors({ client }: { client: KurtClient }) {
         )}
       </div>
 
+      <div className="kurt-devices" style={{ marginBottom: 20 }}>
+        <div className="kurt-topbar">
+          <span>n8n</span>
+        </div>
+        <p>
+          Walang iisang hosted gateway ang n8n (self-hosted), kaya i-setup muna ang
+          {' '}<a href="https://docs.n8n.io/build/ways-of-building-workflows/connect-to-n8n-mcp-server" target="_blank" rel="noreferrer">MCP Server Trigger node</a> sa
+          sarili mong n8n workflow, tapos i-paste dito ang URL na nabuo nito (hal. <code>https://your-n8n:5678/mcp/abc123</code>)
+          kasama ang Bearer token kung meron.
+        </p>
+        {n8nError && <div className="kurt-error">{n8nError}</div>}
+        {n8nConnected === null ? null : n8nConnected ? (
+          <div className="kurt-device-row">
+            <p>✅ Konektado sa n8n MCP server mo.</p>
+            <button type="button" className="kurt-link-button" onClick={disconnectN8n} disabled={n8nBusy}>
+              I-disconnect
+            </button>
+          </div>
+        ) : (
+          <form className="kurt-device-row" onSubmit={connectN8n} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+            <input
+              className="kurt-field"
+              placeholder="MCP server URL (hal. https://your-n8n:5678/mcp/abc123)"
+              value={n8nUrl}
+              onChange={(event) => setN8nUrl(event.target.value)}
+              disabled={n8nBusy}
+            />
+            <input
+              className="kurt-field"
+              placeholder="Bearer token (optional, kung na-configure sa node mo)"
+              value={n8nToken}
+              onChange={(event) => setN8nToken(event.target.value)}
+              disabled={n8nBusy}
+            />
+            <button className="kurt-button" type="submit" disabled={n8nBusy || !n8nUrl.trim()}>
+              {n8nBusy ? 'Sinusubukan…' : 'Ikonekta'}
+            </button>
+          </form>
+        )}
+      </div>
+
       <div className="kurt-devices">
         <p>
           {connected
@@ -283,8 +368,9 @@ export default function Connectors({ client }: { client: KurtClient }) {
         {showDirectory && (
           <>
             <p className="kurt-subtle">
-              Browse lang ito — kasama ang 2,635 n8n integrations (self-hosted, walang single fixed gateway gaya ng
-              Composio, kaya hindi pa click-to-connect).
+              Browse lang ito — kasama ang 2,635 n8n integrations na pwede mong gawan ng workflow sa n8n mismo.
+              Para magamit ni Kurt ang mga ito, gawan mo ng n8n workflow gamit ang integration na gusto mo, i-expose
+              via MCP Server Trigger, tapos ikonekta sa "n8n" card sa itaas.
             </p>
             {dirError && <div className="kurt-error">{dirError}</div>}
             <input

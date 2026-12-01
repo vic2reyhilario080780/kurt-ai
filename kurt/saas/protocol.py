@@ -99,6 +99,18 @@ def composio_key_request(value):
     return {"key": key.strip()}
 
 
+def n8n_connect_request(value):
+    if set(value) - {"url", "token"}:
+        raise ValueError("Expected url and optional token only")
+    url = value.get("url")
+    if not isinstance(url, str) or not 1 <= len(url) <= 500:
+        raise ValueError("Invalid n8n MCP server URL")
+    token = value.get("token", "")
+    if not isinstance(token, str) or len(token) > 500:
+        raise ValueError("Invalid n8n bearer token")
+    return {"url": url.strip(), "token": token.strip()}
+
+
 def connector_request(value):
     if set(value) - {"query", "limit", "offset"}:
         raise ValueError("Expected query, limit and offset only")
