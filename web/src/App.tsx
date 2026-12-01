@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ApiError, KurtClient, Tenant, Thread, createKurtClient } from './api-client/client';
+import { ApiError, KurtClient, MediaKind, Tenant, Thread, createKurtClient } from './api-client/client';
 import AuthForm from './AuthForm';
 import Chat from './Chat';
+import Customize from './Customize';
 import Devices from './Devices';
 import Security from './Security';
 import Sidebar, { View } from './Sidebar';
@@ -11,6 +12,7 @@ const defaultClient = createKurtClient({
 });
 
 const PAGE_TITLES: Record<Exclude<View, 'chat'>, string> = {
+  customize: 'Customize',
   devices: 'Devices',
   security: 'Security',
 };
@@ -27,6 +29,8 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
   const [view, setView] = useState<View>('chat');
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'chat' | MediaKind>('chat');
+  const [skillId, setSkillId] = useState('');
 
   useEffect(() => {
     client
@@ -113,7 +117,15 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
       <main className="kurt-main">
         <div className="kurt-main-inner">
           {view === 'chat' && activeThreadId ? (
-            <Chat client={client} tenant={tenant} threadId={activeThreadId} onActivity={() => loadThreads()} />
+            <Chat
+              client={client}
+              tenant={tenant}
+              threadId={activeThreadId}
+              onActivity={() => loadThreads()}
+              mode={mode}
+              skillId={skillId}
+              onOpenCustomize={() => setView('customize')}
+            />
           ) : view === 'chat' ? (
             <p role="status">Loading conversations…</p>
           ) : (
@@ -121,6 +133,9 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
               <div className="kurt-page-header">
                 <h1>{PAGE_TITLES[view]}</h1>
               </div>
+              {view === 'customize' && (
+                <Customize client={client} mode={mode} onModeChange={setMode} skillId={skillId} onSkillChange={setSkillId} />
+              )}
               {view === 'devices' && <Devices client={client} />}
               {view === 'security' && <Security client={client} />}
             </>

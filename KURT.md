@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Mode + Skill → isang "Customize" sidebar page (Claude Code)
+- Ano: Inalis ang inline na Mode/Skill dropdowns sa chat input; pinagsama sa bagong "Customize" page na accessible sa sidebar (katabi ng Devices/Security), may card-style na options na may paliwanag kada isa. Chat input ngayon ay may compact na badge ("Chat · SEO Expert" atbp.) na may "Baguhin" link pabalik sa Customize.
+- Bakit: Hiling ng user; nalipat ang state (`mode`, `skillId`) papunta sa App.tsx para manatili ito kahit lumipat ng pages.
+- Susunod na tanong: Hiningi rin ng user na isama ang "lahat ng connectors, agents, plugins at skills ni Kurt CLI" sa picker na ito. Natuklasan: ang mga ito (60+ skill-catalog files sa `kurt/skills/`) ay listahan pala ng **external MCP/API integrations** (Stripe, GitHub, atbp.), hindi simpleng text prompts gaya ng 7 bundled skills — parehong klase ito ng "connectors", at nangangailangan ng totoong credential storage (API keys/OAuth) bawat account, hindi lang dagdag sa dropdown. Hinihintay pa ang desisyon ng user kung ituloy ba itong bagong, mas malaking subsystem.
+
 ## 2026-12-01 — Tool/skill picker sa Kurt Web, milestone 4 (Claude Code)
 - Ano: Bagong `GET /v1/skills` (listahan ng 7 bundled na skills mula sa `kurt/skills/manager.py`'s `BUILTIN_SKILLS` — tiktok, copywriting, seo, trading, filipino, game-dev, ecommerce) at bagong "Skill" dropdown sa tabi ng Mode selector sa chat input. Ang pinili ay deterministic na ini-inject bilang system message bago ang gateway call para sa turn na iyon lang — hindi ito naka-depende sa sariling pagpasya ng model (`list_skills`/`load_skill` tool calls), at hindi rin ito pumapasok sa na-save na conversation transcript.
 - Bakit: Hiling ng user na magkaroon ng paraan para explicit na piliin/pilitin ang isang skill sa web, hindi lang umasa sa automatic na tool-calling ng model.

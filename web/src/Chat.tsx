@@ -8,11 +8,17 @@ export default function Chat({
   tenant,
   threadId,
   onActivity,
+  mode,
+  skillId,
+  onOpenCustomize,
 }: {
   client: KurtClient;
   tenant: Tenant;
   threadId: string;
   onActivity: () => void;
+  mode: 'chat' | MediaKind;
+  skillId: string;
+  onOpenCustomize: () => void;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -20,10 +26,8 @@ export default function Chat({
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [model, setModel] = useState('');
-  const [mode, setMode] = useState<'chat' | MediaKind>('chat');
   const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
-  const [skillId, setSkillId] = useState('');
   const chatLog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -31,6 +35,8 @@ export default function Chat({
     client.listSkills().then(({ skills: list }) => { if (current) setSkills(list); }).catch(() => {});
     return () => { current = false; };
   }, [client]);
+
+  const activeSkillName = skills.find((skill) => skill.id === skillId)?.name;
 
   const messageSegments = useMemo<MessageSegment[][]>(
     () => messages.map((message, index) =>
@@ -154,6 +160,13 @@ export default function Chat({
           ))}
         </div>
         {error && <div className="kurt-error">{error}</div>}
+        <div className="kurt-customize-badge">
+          <span className="kurt-subtle">
+            {mode === 'chat' ? 'Chat' : mode === 'image' ? 'Image' : 'Video'}
+            {activeSkillName ? ` · ${activeSkillName}` : ''}
+          </span>
+          <button type="button" className="kurt-link-button" onClick={onOpenCustomize}>Baguhin</button>
+        </div>
         <form className="kurt-terminal-input" onSubmit={handleSubmit}>
           <label htmlFor="kurt-prompt">You ›</label>
           <input
@@ -167,25 +180,6 @@ export default function Chat({
           <button className="kurt-button" type="submit" disabled={sending || loading || !draft.trim()}>
             {sending ? 'Naghihintay…' : mode === 'chat' ? 'Send' : 'Generate'}
           </button>
-          <label className="kurt-mode">
-            Mode
-            <select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)} disabled={sending || loading}>
-              <option value="chat">Chat</option>
-              <option value="image">Image</option>
-              <option value="video">Video · 3 sec</option>
-            </select>
-          </label>
-          {mode === 'chat' && skills.length > 0 && (
-            <label className="kurt-mode" title="Piliin ang expertise na gagamitin ni Kurt sa susunod mong mensahe">
-              Skill
-              <select value={skillId} onChange={(event) => setSkillId(event.target.value)} disabled={sending || loading}>
-                <option value="">Wala</option>
-                {skills.map((skill) => (
-                  <option key={skill.id} value={skill.id} title={skill.description}>{skill.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
         </form>
       </div>
       {openArtifactId && (
