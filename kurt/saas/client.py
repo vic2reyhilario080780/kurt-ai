@@ -229,7 +229,8 @@ def register_commands(app):
     @cloud.command("pair")
     def pair(code: str, url: str = typer.Option(None, "--url"), label: str = typer.Option(None, "--label")):
         """Pair this machine with a code shown on Kurt Web, so Web can dispatch
-        a small, restricted set of actions (open an app/URL) to run here via
+        a restricted set of actions (open an app/URL, sandboxed shell/code/file
+        tools -- see kurt/capabilities/bridge.py's REMOTE_TOOLS) to run here via
         `kurt cloud listen`. No separate login is required -- the code is the
         proof of account ownership."""
         from . import device_agent
@@ -245,8 +246,9 @@ def register_commands(app):
     @cloud.command("listen")
     def listen():
         """Wait for actions dispatched from Kurt Web to this paired device
-        and run each one (open_application/open_browser_url only). Ctrl+C
-        to stop; run `kurt cloud pair <code>` first if not yet paired."""
+        and run each one through the restricted remote tool set (see
+        kurt/capabilities/bridge.py's REMOTE_TOOLS). Ctrl+C to stop; run
+        `kurt cloud pair <code>` first if not yet paired."""
         from kurt.utils.env_loader import load_env
         from . import device_agent
         load_env()  # Local provider keys (Groq/OpenRouter) for the restricted executor.

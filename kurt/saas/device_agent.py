@@ -1,11 +1,10 @@
-"""CLI-side listen loop for Web -> CLI device pairing (v1).
+"""CLI-side listen loop for Web -> CLI device pairing.
 
 Long-polls the hosted server for at most one pending action at a time and
-executes it through a tightly restricted NativeToolRouter (REMOTE_TOOLS only:
-set_task_goal, open_application, open_browser_url -- no files, shell, MCP, or
-UI-clicking) before posting the result back. See docs/SAAS_FOUNDATION.md and
-the approved device-pairing plan for the full design and the reasoning behind
-the restricted allowlist.
+executes it through a restricted NativeToolRouter -- see
+kurt/capabilities/bridge.py's REMOTE_TOOLS for the exact allowed tool set
+(app/URL launch plus sandboxed shell/code/file tools; still no MCP,
+UI-clicking, or other-CLI delegation) -- before posting the result back.
 """
 import asyncio
 import json
@@ -34,7 +33,7 @@ def load_device_session():
 async def run_remote_action(task):
     """Execute one remotely-dispatched task headlessly through the same
     NativeToolRouter used by local chat, but with remote=True so only
-    set_task_goal/open_application/open_browser_url are reachable."""
+    REMOTE_TOOLS are reachable."""
     from kurt.capabilities.bridge import NativeToolRouter
     from kurt.core.orchestrator import conversation_analysis
     from kurt.core.router import ModelRouter

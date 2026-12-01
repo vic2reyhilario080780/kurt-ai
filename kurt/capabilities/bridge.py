@@ -816,11 +816,18 @@ class NativeToolRouter:
     MAX_RATE_LIMIT_WAITS = 2
     MAX_RETRY_AFTER_SECONDS = 65.0
     HOSTED_TOOLS = frozenset({"list_skills", "load_skill", "search_native", "inspect_native", "world_news"})
-    # Device-pairing v1: a remotely-dispatched action may only declare a goal
-    # and activate an app or URL — the same mutating-action gate (set_task_goal
-    # -> open_application/open_browser_url) already enforced below for local
-    # chat, not a separate consent mechanism. No files, shell, MCP, or clicking.
-    REMOTE_TOOLS = frozenset({"set_task_goal", "open_application", "open_browser_url"})
+    # Device-pairing v2: the operator explicitly widened this past v1's
+    # app/URL-only set to include sandboxed shell/code/file tools, given the
+    # staging deployment's Caddy IP allowlist bounds who can even reach the
+    # dispatch endpoint. bash/run_code run through restricted_argv()/child_env()
+    # (stripped environment, no ambient credentials); file tools are confined
+    # to current_workspace() and refuse credential/private-state paths via
+    # require_public_file(). Still no MCP, UI-clicking, or other-CLI delegation.
+    REMOTE_TOOLS = frozenset({
+        "set_task_goal", "open_application", "open_browser_url",
+        "bash", "run_code", "read_file", "list_dir", "find_files", "grep_search",
+        "create_file", "edit_file",
+    })
 
     def __init__(self, router, max_tools=100, on_tool=None, on_status=None, *, hosted=False, on_result=None, remote=False):
         self.router = router
@@ -943,9 +950,12 @@ class NativeToolRouter:
             sys_content = (
                 "KURT_NATIVE_TOOLS_V1\nYou are executing one action dispatched remotely from the user's own "
                 "Kurt Web session to this paired device. First call set_task_goal to declare exactly what the "
-                "task is, then open_application or open_browser_url to carry it out. No file, shell, MCP, or "
-                "UI-clicking tools are available here — if the requested task needs anything else, say so "
-                "plainly instead of attempting an unavailable tool.\n" + today_line
+                "task is. Available tools: open_application, open_browser_url, bash, run_code, read_file, "
+                "list_dir, find_files, grep_search, create_file, edit_file. bash/run_code run with a stripped, "
+                "credential-free environment; file tools are confined to the current workspace directory and "
+                "refuse credential/private-state paths. No MCP, UI-clicking, or other-CLI delegation tools are "
+                "available here — if the requested task needs anything else, say so plainly instead of "
+                "attempting an unavailable tool.\n" + today_line
             )
         else:
             sys_content = (CHAT_TOOL_PROMPT_NATIVE if native_api else CHAT_TOOL_PROMPT) + ASSISTANT_POLICY + today_line

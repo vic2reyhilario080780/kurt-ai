@@ -2,10 +2,11 @@ import { FormEvent, useEffect, useState } from 'react';
 import { ApiError, Device, DeviceAction, KurtClient } from './api-client/client';
 
 /**
- * Device pairing v1: Kurt Web can dispatch a small, restricted action (open
- * an app or URL) to the user's own paired Kurt CLI (`kurt cloud pair` /
- * `kurt cloud listen`). See docs/SAAS_FOUNDATION.md and the approved
- * device-pairing plan for the full design and why the action set is tiny.
+ * Device pairing v2: Kurt Web can dispatch a restricted action (open an app
+ * or URL, plus sandboxed shell/code/file tools) to the user's own paired
+ * Kurt CLI (`kurt cloud pair` / `kurt cloud listen`). See
+ * kurt/capabilities/bridge.py's REMOTE_TOOLS for the exact allowed set and
+ * what each tool is confined to.
  */
 export default function Devices({ client }: { client: KurtClient }) {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -102,7 +103,7 @@ export default function Devices({ client }: { client: KurtClient }) {
           <form onSubmit={(event) => sendAction(device.id, event)}>
             <input
               className="kurt-field"
-              placeholder="Hal. buksan ang TextEdit"
+              placeholder="Hal. buksan ang TextEdit, o magpatakbo ng command/basahin ang isang file"
               value={tasks[device.id] ?? ''}
               onChange={(event) => setTasks((prev) => ({ ...prev, [device.id]: event.target.value }))}
               disabled={busy === device.id}

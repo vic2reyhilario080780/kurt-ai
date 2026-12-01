@@ -61,6 +61,12 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Device-dispatch v2: sandboxed shell/code/file tools (Claude Code)
+- Ano: Pinalawak ang `REMOTE_TOOLS` sa `kurt/capabilities/bridge.py` mula sa `set_task_goal`/`open_application`/`open_browser_url` lang papunta sa pagdagdag ng `bash`, `run_code`, `read_file`, `list_dir`, `find_files`, `grep_search`, `create_file`, `edit_file` — ibig sabihin kayang ngayon ng Kurt Web na mag-dispatch ng totoong shell command/code execution at file read/write sa paired CLI device. Hindi pa rin kasama: MCP, UI-clicking, delegate_cli — pinanatili ang mga ito dahil hiwalay pang desisyon.
+- Bakit: Hiling ng user na ilipat ang "agents"/"plugins" na kakayahan ng CLI (background subprocess execution, code-runner, file-manager) patungo sa Web. Tiningnan muna at ipinaliwanag sa user na ang mga ito ay totoong local shell/file execution sa sariling Mac, parehong klase ng risk gaya ng pinag-usapan noong v1 — pinili ng user na ituloy pa rin, dahil naka-IP-restrict (Caddy allowlist) ang staging deployment sa `139.135.75.126/32` lang, kaya makitid ang remote-attacker exposure kahit palawakin ang tool access.
+- Bakit ligtas na paraan ng execution: `bash`/`run_code` ay dumadaan sa `restricted_argv()`/`child_env()` (stripped environment, walang ambient credentials); ang file tools ay naka-confine sa `current_workspace()` (hindi makalabas sa directory, `workspace_path()` validation) at tumatanggi sa credential/private-state paths (`require_public_file()`).
+- Validation: 688/688 tests pasado (3 bago, naglo-lock sa exact na REMOTE_TOOLS set). Totoong live test sa staging gamit ang isang throwaway na paired device (isolated `HOME`, na-unpair pagkatapos): tunay na nag-execute ng `bash` command at nagbalik ng tamang output; tunay na tinanggihan ang MCP request gaya ng inaasahan. Walang backend/staging redeploy na kailangan — client-side (`kurt cloud listen`) lang ang tinamaan nito.
+
 ## 2026-12-01 — Mode + Skill → isang "Customize" sidebar page (Claude Code)
 - Ano: Inalis ang inline na Mode/Skill dropdowns sa chat input; pinagsama sa bagong "Customize" page na accessible sa sidebar (katabi ng Devices/Security), may card-style na options na may paliwanag kada isa. Chat input ngayon ay may compact na badge ("Chat · SEO Expert" atbp.) na may "Baguhin" link pabalik sa Customize.
 - Bakit: Hiling ng user; nalipat ang state (`mode`, `skillId`) papunta sa App.tsx para manatili ito kahit lumipat ng pages.
