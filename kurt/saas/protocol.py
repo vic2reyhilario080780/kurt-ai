@@ -66,6 +66,15 @@ def pair_request(value):
     return {"code": code, "label": label}
 
 
+def composio_key_request(value):
+    if set(value) != {"key"}:
+        raise ValueError("Expected key only")
+    key = value["key"]
+    if not isinstance(key, str) or not 1 <= len(key) <= 200:
+        raise ValueError("Invalid Composio key")
+    return {"key": key.strip()}
+
+
 def connector_request(value):
     if set(value) - {"query", "limit"}:
         raise ValueError("Expected query and limit only")

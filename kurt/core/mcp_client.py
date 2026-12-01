@@ -27,6 +27,11 @@ console = Console()
 KURT_DIR = Path.home() / ".kurt"
 MCP_REGISTRY_PATH = KURT_DIR / "mcp_connections.json"
 
+# The single fixed endpoint Kurt Web's hosted Composio integration talks to --
+# a tenant brings their own `x-consumer-api-key` (see kurt/saas/app.py's
+# /v1/composio/key), never an arbitrary server they specify.
+COMPOSIO_MCP_URL = "https://connect.composio.dev/mcp"
+
 
 # ─────────────────────────────────────────────────────────────
 # Data Models

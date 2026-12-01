@@ -835,7 +835,8 @@ class NativeToolRouter:
         "create_file", "edit_file",
     })
 
-    def __init__(self, router, max_tools=100, on_tool=None, on_status=None, *, hosted=False, on_result=None, remote=False):
+    def __init__(self, router, max_tools=100, on_tool=None, on_status=None, *, hosted=False, on_result=None,
+                 remote=False, composio_key=None, composio_tools=None):
         self.router = router
         self.max_tools = max_tools
         self.on_tool = on_tool
@@ -843,6 +844,13 @@ class NativeToolRouter:
         self.hosted = hosted
         self.remote = remote
         self.on_result = on_result
+        # A tenant's own Composio consumer key (see kurt/saas/app.py's
+        # /v1/composio/key) -- bring-your-own, never an operator-wide
+        # credential. composio_tools is that tenant's cached tool schema
+        # list (name/description/input_schema), probed once at save time.
+        self.composio_key = composio_key
+        self.composio_tools = composio_tools or []
+        self._composio_tool_names = {t["name"] for t in self.composio_tools}
 
     @staticmethod
     def _app_completion(goal, receipt):
@@ -999,6 +1007,12 @@ class NativeToolRouter:
 
                     options["native_tools"] = [t for t in options["native_tools"] if t["function"]["name"] in self.HOSTED_TOOLS]
                     options["native_tools"].append(WORLD_NEWS_TOOL)
+                    if self.composio_tools:
+                        options["native_tools"].extend({
+                            "type": "function",
+                            "function": {"name": t["name"], "description": t["description"],
+                                        "parameters": t["input_schema"] or {"type": "object", "properties": {}}},
+                        } for t in self.composio_tools)
                 elif self.remote:
                     options["native_tools"] = [t for t in options["native_tools"] if t["function"]["name"] in self.REMOTE_TOOLS]
                 elif pinned:
@@ -1075,7 +1089,8 @@ class NativeToolRouter:
                 yield "Native workflow incomplete: the tool-step limit was reached. No further tools were executed."
                 return
             name = request["tool"]
-            if (self.hosted and name not in self.HOSTED_TOOLS) or (self.remote and name not in self.REMOTE_TOOLS):
+            if ((self.hosted and name not in self.HOSTED_TOOLS and name not in self._composio_tool_names)
+                    or (self.remote and name not in self.REMOTE_TOOLS)):
                 yield INVALID_TOOL_REPLY
                 return
             # Older providers may retain these aliases in conversation history.
@@ -1146,6 +1161,12 @@ class NativeToolRouter:
                         from kurt.saas.news import world_news
 
                         result = await asyncio.to_thread(world_news)
+                    elif self.hosted and name in self._composio_tool_names:
+                        from kurt.core.mcp_client import MCPConnection, call_tool
+                        from kurt.core.mcp_client import COMPOSIO_MCP_URL
+                        conn = MCPConnection(name="composio", transport="http", url=COMPOSIO_MCP_URL,
+                                             headers={"x-consumer-api-key": self.composio_key})
+                        result = {"content": await call_tool(conn, name, exec_params)}
                     elif self.hosted:
                         result = await asyncio.to_thread(invoke_native, name, exec_params, paths, bundled_skills_only=True)
                     else:

@@ -10,7 +10,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
@@ -527,9 +527,11 @@ class RecordingGateway:
 
     def __init__(self):
         self.calls = []
+        self.kwargs_calls = []
 
-    async def chat(self, messages):
+    async def chat(self, messages, **kwargs):
         self.calls.append(messages)
+        self.kwargs_calls.append(kwargs)
         return {'content': messages[-1]['content']}
 
 
@@ -597,6 +599,88 @@ class SkillPickerTests(unittest.IsolatedAsyncioTestCase):
         await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
         sent = self.gateway.calls[-1]
         self.assertEqual([m['role'] for m in sent], ['user'])
+
+
+class ComposioTests(unittest.IsolatedAsyncioTestCase):
+    """Bring-your-own Composio consumer key: /v1/composio/key validates by
+    actually probing https://connect.composio.dev/mcp (mocked here) and
+    caches the returned tool schemas; chat threads that key + schemas
+    through to the gateway so NativeToolRouter can offer/dispatch them (see
+    kurt/capabilities/bridge.py's composio_key/composio_tools wiring)."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.gateway = RecordingGateway()
+        self.app = App(self.store, self.gateway)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        signup = await self.client.post(
+            '/v1/signup', json={'email': 'composio@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+
+    async def test_status_defaults_to_disconnected(self):
+        self.assertEqual((await self.client.get('/v1/composio/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_saving_an_invalid_key_is_rejected_and_nothing_persists(self):
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock, side_effect=RuntimeError('boom')):
+            response = await self.client.post('/v1/composio/key', json={'key': 'ck_bad'}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual((await self.client.get('/v1/composio/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_saving_a_valid_key_connects_and_persists_tool_schemas(self):
+        from kurt.core.mcp_client import MCPTool
+        fake_tools = [MCPTool(name='COMPOSIO_SEARCH_TOOLS', description='Search', input_schema={'type': 'object', 'properties': {}})]
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock, return_value=fake_tools):
+            response = await self.client.post('/v1/composio/key', json={'key': 'ck_real'}, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'status': 'connected', 'tool_count': 1})
+        self.assertEqual((await self.client.get('/v1/composio/status', headers=self.auth)).json(), {'connected': True})
+
+    async def test_disconnect_clears_the_key(self):
+        from kurt.core.mcp_client import MCPTool
+        fake_tools = [MCPTool(name='COMPOSIO_SEARCH_TOOLS', description='Search', input_schema={})]
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock, return_value=fake_tools):
+            await self.client.post('/v1/composio/key', json={'key': 'ck_real'}, headers=self.auth)
+        deleted = await self.client.delete('/v1/composio/key', headers=self.auth)
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual((await self.client.get('/v1/composio/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_connected_key_and_tools_are_threaded_into_the_gateway_chat_call(self):
+        from kurt.core.mcp_client import MCPTool
+        fake_tools = [MCPTool(name='COMPOSIO_SEARCH_TOOLS', description='Search', input_schema={})]
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock, return_value=fake_tools):
+            await self.client.post('/v1/composio/key', json={'key': 'ck_real'}, headers=self.auth)
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        kwargs = self.gateway.kwargs_calls[-1]
+        self.assertEqual(kwargs['composio_key'], 'ck_real')
+        self.assertEqual(kwargs['composio_tools'][0]['name'], 'COMPOSIO_SEARCH_TOOLS')
+
+    async def test_no_connection_means_no_composio_kwargs_sent(self):
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        self.assertEqual(self.gateway.kwargs_calls[-1], {})
+
+    async def test_key_is_encrypted_at_rest_not_stored_in_plain_text(self):
+        from kurt.core.mcp_client import MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.post('/v1/composio/key', json={'key': 'ck_supersecret'}, headers=self.auth)
+        with self.store.db() as db:
+            row = db.execute("SELECT composio_key FROM accounts WHERE email='composio@example.com'").fetchone()
+        self.assertNotIn('ck_supersecret', row['composio_key'])
+
+    async def test_a_key_encrypted_under_a_different_secret_is_unreadable_not_a_crash(self):
+        from kurt.core.mcp_client import MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.post('/v1/composio/key', json={'key': 'ck_real'}, headers=self.auth)
+        account = self.store.account_by_email('composio@example.com')
+        self.assertEqual(self.store.get_composio_key(account['tenant']), 'ck_real')
+        from cryptography.fernet import Fernet
+        rotated = Store(self.tmp.name, fernet_key=Fernet.generate_key())
+        self.assertIsNone(rotated.get_composio_key(account['tenant']))
 
 
 class CatalogAndConnectorsTests(unittest.IsolatedAsyncioTestCase):

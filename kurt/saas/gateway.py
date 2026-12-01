@@ -75,7 +75,9 @@ class GroqGateway:
             raise ValueError("A server-side Groq key and an approved model are required")
         self._key, self.model = key, model
 
-    async def chat(self, messages):
+    async def chat(self, messages, *, composio_key=None, composio_tools=None):
+        # No native_tools support on this path, so there's nothing to wire
+        # Composio tools into -- accepted only for a uniform gateway.chat() signature.
         messages = [{"role": "system", "content": HOSTED_PERSONA}, *messages]
         content = await _complete(GROQ_URL, self._key, self.model, messages,
                                   max_tokens=1024, secrets=(self._key,))
@@ -117,7 +119,7 @@ class HostedAutoGateway:
                               max_tokens=output_limit, secrets=tuple(self._keys.values()),
                               temperature=temperature, native_tools=native_tools)
 
-    async def _answer(self, target, messages):
+    async def _answer(self, target, messages, *, composio_key=None, composio_tools=None):
         from kurt.capabilities.bridge import NativeToolRouter, parse_request
 
         receipts = []
@@ -127,25 +129,29 @@ class HostedAutoGateway:
                 receipts.append({"tool": name, "status": "ok", "id": result["id"]})
             if name == "world_news":
                 receipts.append({"tool": name, "status": result["status"], "source": result["source"]})
+            if name.startswith("COMPOSIO_"):
+                content = result.get("content", "") if isinstance(result, dict) else ""
+                receipts.append({"tool": name, "status": "error" if content.startswith("❌") else "ok"})
 
         history = [
             {**message, "content": "Prior assistant text:\n" + message["content"]}
             if message["role"] == "assistant" and parse_request(message["content"]) else message.copy()
             for message in messages
         ]
-        router = NativeToolRouter(self, max_tools=4, hosted=True, on_result=record)
+        router = NativeToolRouter(self, max_tools=4, hosted=True, on_result=record,
+                                  composio_key=composio_key, composio_tools=composio_tools)
         content = "".join([chunk async for chunk in router.route(*target, history)])
         return {"content": content, **({"tools": receipts} if receipts else {})}
 
-    async def _answer_with_fallback(self, active, fallback, messages):
+    async def _answer_with_fallback(self, active, fallback, messages, *, composio_key=None, composio_tools=None):
         try:
-            return active, await self._answer(active, messages)
+            return active, await self._answer(active, messages, composio_key=composio_key, composio_tools=composio_tools)
         except ProviderUnavailable as exc:
             if not exc.rejected or active == fallback:
                 raise
-            return fallback, await self._answer(fallback, messages)
+            return fallback, await self._answer(fallback, messages, composio_key=composio_key, composio_tools=composio_tools)
 
-    async def chat(self, messages):
+    async def chat(self, messages, *, composio_key=None, composio_tools=None):
         from kurt.core.auto_routing import select_model
         from kurt.core.orchestrator import TaskAnalysis, TaskType
 
@@ -158,7 +164,9 @@ class HostedAutoGateway:
         fallback = selected.fallback_provider, selected.fallback_model
         messages = [{"role": "system", "content": HOSTED_PERSONA}, *messages]
         try:
-            active, result = await asyncio.wait_for(self._answer_with_fallback(active, fallback, messages), 225)
+            active, result = await asyncio.wait_for(
+                self._answer_with_fallback(active, fallback, messages,
+                                           composio_key=composio_key, composio_tools=composio_tools), 225)
         except asyncio.TimeoutError:
             raise ProviderUnavailable("Hosted answer timed out") from None
         return {"provider": active[0], "model": active[1], **result}

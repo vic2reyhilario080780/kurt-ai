@@ -16,9 +16,9 @@ from . import iap, iap_apple, iap_google, iap_huawei
 from .auth import hash_password, valid_email, valid_password, verify_password
 from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
-from .protocol import (MAX_BODY, MAX_OUTPUT, catalog_request, chat_request, connector_request, decode,
-                        device_action_request, memory_request, mfa_code_request, native_request, pair_request,
-                        recent_chat, scrub, thread_title_request)
+from .protocol import (MAX_BODY, MAX_OUTPUT, catalog_request, chat_request, composio_key_request,
+                        connector_request, decode, device_action_request, memory_request, mfa_code_request,
+                        native_request, pair_request, recent_chat, scrub, thread_title_request)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
 from .totp import generate_secret, provisioning_uri, verify_totp
@@ -185,6 +185,27 @@ class App:
                         self.store.set_memory(identity["id"], data["text"])
                         status, result = 200, {"status": "saved"}
 
+                    elif path == "/v1/composio/status" and method == "GET":
+                        status, result = 200, {"connected": bool(self.store.get_composio_key(identity["id"]))}
+
+                    elif path == "/v1/composio/key" and method == "POST":
+                        data = composio_key_request(await self._read_json(receive, headers))
+                        from kurt.core.mcp_client import MCPConnection, probe_connection, COMPOSIO_MCP_URL
+                        conn = MCPConnection(name="composio", transport="http", url=COMPOSIO_MCP_URL,
+                                             headers={"x-consumer-api-key": data["key"]})
+                        try:
+                            tools = await probe_connection(conn)
+                        except Exception:
+                            raise Denied(400, "invalid_composio_key")
+                        tool_dicts = [{"name": t.name, "description": t.description, "input_schema": t.input_schema}
+                                      for t in tools]
+                        self.store.set_composio_key(identity["id"], data["key"], tool_dicts)
+                        status, result = 200, {"status": "connected", "tool_count": len(tool_dicts)}
+
+                    elif path == "/v1/composio/key" and method == "DELETE":
+                        self.store.clear_composio_key(identity["id"])
+                        status, result = 200, {"status": "disconnected"}
+
                     elif path == "/v1/connectors" and method == "POST":
                         data = connector_request(await self._read_json(receive, headers))
                         from kurt.skills.manager import all_connectors
@@ -297,7 +318,12 @@ class App:
                                                 {"role": "system", "content": "Facts the user asked Kurt to remember about them:\n" + account_memory},
                                                 *gateway_messages,
                                             ]
-                                        response = await self.gateway.chat(gateway_messages)
+                                        composio_key = self.store.get_composio_key(tenant)
+                                        gateway_kwargs = {}
+                                        if composio_key:
+                                            gateway_kwargs = {"composio_key": composio_key,
+                                                              "composio_tools": self.store.get_composio_tools(tenant)}
+                                        response = await self.gateway.chat(gateway_messages, **gateway_kwargs)
                                     if shared:
                                         reply = response["content"]
                                         if not isinstance(reply, str) or not reply.strip():
@@ -547,7 +573,14 @@ def create_app():
     iap_config = _load_iap_config()
     fal_key = os.environ.get("KURT_SAAS_FAL_KEY")
     media = HostedMedia(fal_key) if fal_key else None
-    return App(Store(root), gateway, runner, require_https=require_https, allowed_origin=allowed_origin, iap_config=iap_config, media=media)
+    secret_key = os.environ.get("KURT_SAAS_SECRET_KEY")
+    if not secret_key:
+        import sys
+        print("WARNING: KURT_SAAS_SECRET_KEY is unset -- a random key was generated for this "
+              "process only. Any at-rest secret encrypted with it (e.g. a saved Composio key) "
+              "becomes unreadable on the next restart. Set it explicitly in production.", file=sys.stderr)
+    return App(Store(root, fernet_key=secret_key), gateway, runner, require_https=require_https,
+               allowed_origin=allowed_origin, iap_config=iap_config, media=media)
 
 
 def _load_iap_config():

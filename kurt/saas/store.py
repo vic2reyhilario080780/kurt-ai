@@ -29,7 +29,16 @@ NEW_THREAD_TITLE = "New chat"
 
 
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, *, fernet_key=None):
+        """`fernet_key` encrypts at-rest secrets that reach further than an
+        MFA secret or password hash (e.g. a Composio key grants direct access
+        to a tenant's real connected third-party accounts): pass the
+        operator's KURT_SAAS_SECRET_KEY in production. Left unset, a random
+        per-process key is generated -- fine for tests, but anything encrypted
+        with it becomes unreadable the moment the process restarts, so
+        production must always set it explicitly."""
+        from cryptography.fernet import Fernet
+        self._fernet = Fernet(fernet_key.encode() if isinstance(fernet_key, str) else fernet_key or Fernet.generate_key())
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
@@ -62,7 +71,7 @@ class Store:
                 pass  # Column already added by an earlier run.
             for column in ("mfa_secret TEXT", "mfa_pending_secret TEXT",
                             "mfa_enabled INTEGER NOT NULL DEFAULT 0", "mfa_backup_codes TEXT",
-                            "memory TEXT"):
+                            "memory TEXT", "composio_key TEXT", "composio_tools TEXT"):
                 try:
                     db.execute(f"ALTER TABLE accounts ADD COLUMN {column}")
                 except sqlite3.OperationalError:
@@ -178,6 +187,37 @@ class Store:
     def set_memory(self, tenant, text):
         with self.db() as db:
             db.execute("UPDATE accounts SET memory=? WHERE tenant=?", (text, tenant))
+
+    def set_composio_key(self, tenant, key, tools):
+        """`tools` is the tool schema list probed once at save time (see
+        kurt/saas/app.py's /v1/composio/key) -- cached rather than re-probed
+        on every chat turn."""
+        encrypted = self._fernet.encrypt(key.encode()).decode()
+        with self.db() as db:
+            db.execute("UPDATE accounts SET composio_key=?, composio_tools=? WHERE tenant=?",
+                       (encrypted, json.dumps(tools), tenant))
+
+    def get_composio_key(self, tenant):
+        with self.db() as db:
+            row = db.execute("SELECT composio_key FROM accounts WHERE tenant=?", (tenant,)).fetchone()
+        if row is None or not row["composio_key"]:
+            return None
+        from cryptography.fernet import InvalidToken
+        try:
+            return self._fernet.decrypt(row["composio_key"].encode()).decode()
+        except InvalidToken:
+            # KURT_SAAS_SECRET_KEY rotated since this was saved -- the stored
+            # value is unreadable, not a sign the tenant never connected.
+            return None
+
+    def get_composio_tools(self, tenant):
+        with self.db() as db:
+            row = db.execute("SELECT composio_tools FROM accounts WHERE tenant=?", (tenant,)).fetchone()
+        return json.loads(row["composio_tools"]) if row and row["composio_tools"] else []
+
+    def clear_composio_key(self, tenant):
+        with self.db() as db:
+            db.execute("UPDATE accounts SET composio_key=NULL, composio_tools=NULL WHERE tenant=?", (tenant,))
 
     def begin_mfa_enrollment(self, tenant, secret):
         """Stash a not-yet-active secret; a later confirm_mfa_enrollment()
