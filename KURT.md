@@ -61,6 +61,13 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Totoong conversation history/sidebar sa Kurt Web, milestone 2 (Claude Code)
+- Ano: Bagong `/v1/threads` CRUD (list/create/rename/delete) sa backend — totoong multiple conversations na per account, hindi na iisang shared thread lang. Auto-titling mula sa unang mensahe (gaya ng Claude/ChatGPT), most-recently-active ordering. Sidebar ngayon ay may totoong "+ New chat" button at listahan ng mga conversation (rename/delete sa hover).
+- Bakit: Foundation requirement ito para sa totoong sidebar/history na hiniling ng user — hindi fake/visual-only na listahan.
+- Ano: Ang lumang singular na `/v1/conversation` (ginagamit ng CLI/mobile/extension) ay nananatiling gumagana nang walang pagbabago — ito na mismo ang thread na ang id ay kapareho ng tenant id, lazily materialized sa `threads` table kapag unang na-list. Walang breaking change sa ibang client.
+- Validation: 681/681 tests pasado (7 bago). Totoong HTTP end-to-end check laban sa local server at sa live public staging domain: signup → list (lazy default) → create → list muli → rename → delete → list pagkatapos. Na-deploy sa staging (bagong Docker image `kurt-api:staging-144f108` + bagong web build), verified live.
+- Susunod: Artifacts panel at tool/skill picker sa chat — susunod na milestones.
+
 ## 2026-12-01 — Claude.ai-style na interface sa Kurt Web, milestone 1: sidebar + visual redesign (Claude Code)
 - Ano: Bagong two-pane layout (sidebar nav: Chat/Devices/Security + plan badge/logout, saka main content area) kapalit ng dating single-card terminal look. Bagong typography (sans-serif, hindi na monospace), light/dark theme via `prefers-color-scheme`, bubble-style chat messages (user right-aligned, assistant plain) — sariling Kurt violet palette, hindi kinopya ang brand colors ng Claude.ai.
 - Bakit: Hiling ng user na gawing katulad ng Claude.ai ang interface ng Kurt Web — buong scope (sidebar+history, artifacts panel, visual polish, tool/skill picker); sinimulan sa visual/layout muna dahil self-contained ito at walang kailangang backend/data-model change.
