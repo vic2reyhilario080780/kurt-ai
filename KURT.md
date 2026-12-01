@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — n8n directory + pagination sa generic connectors (Claude Code)
+- Ano: Idinagdag ang n8n's bundled 2,635-integration snapshot sa `all_connectors()` (9,223 total ngayon). Bagong collapsible na "Iba pang direktoryo" section sa Connectors page, may sariling search + pagination.
+- Bakit: Hiniling ng user na isama ang n8n/Zapier. Natuklasan: iba't ibang klase ng integration ang n8n (self-hosted, walang single fixed gateway) kumpara sa Composio (fixed `connect.composio.dev`) — kaya browse-only muna ito, hindi click-to-connect. Para sa Zapier: may sariling NLA REST API na fixed URL din pala (`nla.zapier.com`) na pwedeng gawin katulad ng Composio — hinihintay pa ang API key ng user para ma-verify nang totoo bago i-deploy (parehong proseso noong Composio).
+- Validation: 724/724 tests pasado (6 bago). Totoong live test sa staging (9,223 total, 2,635 n8n-filtered). Na-deploy.
+
 ## 2026-12-01 — Pagination sa Composio toolkit directory (Claude Code)
 - Ano: `/v1/composio/toolkits` may `offset` na ngayon; may Prev/Next buttons na sa Connectors page (60 per page) para maabot ang lahat ng 1,633 toolkits, hindi lang ang unang 60 na walang filter.
 - Bakit: Tinanong ng user paano makita ang susunod na pages — walang paraan dati dahil static na `[:limit]` lang ang dating implementation.
