@@ -61,6 +61,11 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Pagination sa Composio toolkit directory (Claude Code)
+- Ano: `/v1/composio/toolkits` may `offset` na ngayon; may Prev/Next buttons na sa Connectors page (60 per page) para maabot ang lahat ng 1,633 toolkits, hindi lang ang unang 60 na walang filter.
+- Bakit: Tinanong ng user paano makita ang susunod na pages — walang paraan dati dahil static na `[:limit]` lang ang dating implementation.
+- Validation: 722/722 tests pasado (2 bago). Na-deploy sa staging.
+
 ## 2026-12-01 — Mga Connector cards ngayon ay totoong na-ki-click (Claude Code)
 - Ano: Natuklasan (dahil sa confusion ng user kung bakit "hindi napipindot" ang mga connector cards) na ang generic 6,588-entry na directory mula `kurt/skills/*.py` ay **hindi totoong Composio toolkits** — karamihan ay random na pangalan mula sa ibang catalog, hindi pwedeng i-pasa sa `COMPOSIO_MANAGE_CONNECTIONS`. Pinalitan ng totoong Composio toolkit list (1,633 slugs, `kurt/hub/composio.py`'s `toolkit_catalog()`, parehong listahan na ginagamit ng CLI's `kurt connect`).
 - Ano: Bagong `/v1/composio/toolkits` (search) at `/v1/composio/connect` (totoong tumatawag sa `COMPOSIO_MANAGE_CONNECTIONS` MCP tool, nagbabalik ng totoong `redirect_url`). Ang bawat app card sa Connectors page ngayon ay talagang na-ki-click — nagbubukas ng bagong tab kung saan hahawakan na ni Composio mismo ang OAuth o API-key form, depende sa kailangan ng app — eksaktong parang `kurt connect <app>` sa CLI.
