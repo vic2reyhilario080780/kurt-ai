@@ -181,6 +181,10 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
         method: 'POST', body: JSON.stringify({ key }),
       }),
     disconnectComposio: () => request<{ status: string }>('/v1/composio/key', { method: 'DELETE' }),
+    zapierStatus: () => request<{ connected: boolean }>('/v1/zapier/status'),
+    connectZapier: () =>
+      request<{ authorize_url: string }>('/v1/zapier/connect', { method: 'POST', body: '{}' }),
+    disconnectZapier: () => request<{ status: string }>('/v1/zapier/key', { method: 'DELETE' }),
     setMemory: (text: string) => request<{ status: string }>('/v1/memory', { method: 'POST', body: JSON.stringify({ text }) }),
     chat: (messages: ChatMessage[]) =>
       request<{ request_id: string; result: { model: string; content: string } }>('/v1/chat', {

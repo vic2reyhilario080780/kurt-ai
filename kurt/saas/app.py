@@ -45,7 +45,8 @@ SESSION_DAYS = 30
 
 
 class App:
-    def __init__(self, store, gateway=None, runner=None, require_https=True, allowed_origin=None, iap_config=None, media=None):
+    def __init__(self, store, gateway=None, runner=None, require_https=True, allowed_origin=None, iap_config=None,
+                 media=None, zapier_client_id=None, zapier_redirect_uri=None):
         self.store, self.gateway, self.runner = store, gateway, runner
         self.require_https = require_https
         # Explicit single origin only (never "*") — required for
@@ -56,6 +57,12 @@ class App:
         # provider is configured; see create_app()'s env vars and kurt/saas/iap_*.py.
         self.iap_config = iap_config or {}
         self.media = media
+        # Kurt Web's own Dynamic Client Registration with Zapier's MCP OAuth
+        # server (see kurt/saas/zapier_oauth.py) -- server config, not a
+        # per-tenant secret. Zapier itself (a tenant connecting) is unavailable
+        # without both set.
+        self._zapier_client_id = zapier_client_id
+        self._zapier_redirect_uri = zapier_redirect_uri
         self._jobs = set()
 
     async def _read_json(self, receive, headers):
@@ -79,6 +86,43 @@ class App:
         await asyncio.wait_for(body(), 10)
         return decode(raw)
 
+    async def _mcp_connections_for(self, tenant):
+        """Every bring-your-own MCP gateway this tenant has connected,
+        in the shape NativeToolRouter expects. Refreshes an expired Zapier
+        access token transparently (Composio's consumer key doesn't expire)."""
+        connections = []
+        composio_key = self.store.get_composio_key(tenant)
+        if composio_key:
+            from kurt.core.mcp_client import COMPOSIO_MCP_URL
+            connections.append({"name": "composio", "url": COMPOSIO_MCP_URL,
+                                "headers": {"x-consumer-api-key": composio_key},
+                                "tools": self.store.get_composio_tools(tenant)})
+        zapier = self.store.get_zapier_tokens(tenant)
+        if zapier:
+            access_token = zapier["access_token"]
+            if zapier["expires_at"] and zapier["expires_at"] <= time.time() + 60:
+                if not zapier["refresh_token"]:
+                    self.store.clear_zapier(tenant)
+                    zapier = None
+                else:
+                    from . import zapier_oauth
+                    try:
+                        refreshed = await zapier_oauth.refresh_access_token(self._zapier_client_id, zapier["refresh_token"])
+                    except zapier_oauth.ZapierOAuthError:
+                        self.store.clear_zapier(tenant)
+                        zapier = None
+                    else:
+                        access_token = refreshed["access_token"]
+                        expires_at = time.time() + refreshed.get("expires_in", 3600)
+                        self.store.set_zapier_tokens(tenant, access_token, refreshed.get("refresh_token", zapier["refresh_token"]),
+                                                     expires_at, zapier["tools"])
+            if zapier:
+                from . import zapier_oauth
+                connections.append({"name": "zapier", "url": zapier_oauth.MCP_URL,
+                                    "headers": {"Authorization": f"Bearer {access_token}"},
+                                    "tools": zapier["tools"]})
+        return connections
+
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             while True:
@@ -96,9 +140,13 @@ class App:
         set_cookie = None
         cors_headers = []
         try:
-            if scope.get("query_string"):
-                raise Denied(400, "query_parameters_not_supported")
             path, method = scope.get("path"), scope.get("method")
+            # Zapier's OAuth redirect lands here with ?code&state -- the only
+            # route that needs a query string; everything else keeps the
+            # blanket rejection (no client-selected path/query tricks).
+            is_zapier_callback = path == "/v1/zapier/callback" and method == "GET"
+            if scope.get("query_string") and not is_zapier_callback:
+                raise Denied(400, "query_parameters_not_supported")
             if path == "/health" and method == "GET":
                 status, result = 200, {"status":"ok", "version":1}
             else:
@@ -167,6 +215,48 @@ class App:
                     tenant = self.store.consume_pairing_code(data["code"])
                     device_id, device_token = self.store.register_device(tenant, data["label"])
                     status, result = 200, {"device_id": device_id, "token": device_token}
+                elif is_zapier_callback:
+                    # No session cookie here on purpose: this is a browser
+                    # redirect landing from mcp.zapier.com, not a same-site
+                    # request, so SameSite=Strict would drop it anyway. The
+                    # one-time `state` (consumed below) is the only identity
+                    # proof needed, same spirit as the pairing code above.
+                    self.store.check_rate_limit("zapier-callback:" + _client_ip(scope), 300, 30)
+                    from urllib.parse import parse_qs
+                    query = parse_qs(scope.get("query_string", b"").decode())
+                    error = (query.get("error") or [None])[0]
+                    code = (query.get("code") or [None])[0]
+                    state = (query.get("state") or [None])[0]
+                    if error:
+                        status, result = 400, {"error": "zapier_authorization_denied"}
+                    elif not code or not state:
+                        raise Denied(400, "invalid_zapier_callback")
+                    else:
+                        pending = self.store.consume_oauth_pending(state)
+                        if pending is None:
+                            raise Denied(400, "invalid_or_expired_state")
+                        tenant, code_verifier = pending
+                        if not self._zapier_client_id or not self._zapier_redirect_uri:
+                            raise Denied(503, "zapier_not_configured")
+                        from . import zapier_oauth
+                        try:
+                            tokens = await zapier_oauth.exchange_code(
+                                self._zapier_client_id, self._zapier_redirect_uri, code, code_verifier)
+                        except zapier_oauth.ZapierOAuthError:
+                            raise Denied(502, "zapier_token_exchange_failed")
+                        from kurt.core.mcp_client import MCPConnection, probe_connection
+                        conn = MCPConnection(name="zapier", transport="http", url=zapier_oauth.MCP_URL,
+                                             headers={"Authorization": f"Bearer {tokens['access_token']}"})
+                        try:
+                            probed = await probe_connection(conn)
+                        except Exception:
+                            raise Denied(502, "zapier_tool_probe_failed")
+                        tool_dicts = [{"name": t.name, "description": t.description, "input_schema": t.input_schema}
+                                      for t in probed]
+                        expires_at = time.time() + tokens.get("expires_in", 3600)
+                        self.store.set_zapier_tokens(tenant, tokens["access_token"], tokens.get("refresh_token"),
+                                                     expires_at, tool_dicts)
+                        status, result = 200, {"status": "connected", "tool_count": len(tool_dicts)}
                 else:
                     token = _extract_token(headers)
                     if not token:
@@ -205,6 +295,24 @@ class App:
 
                     elif path == "/v1/composio/key" and method == "DELETE":
                         self.store.clear_composio_key(identity["id"])
+                        status, result = 200, {"status": "disconnected"}
+
+                    elif path == "/v1/zapier/status" and method == "GET":
+                        status, result = 200, {"connected": bool(self.store.get_zapier_tokens(identity["id"]))}
+
+                    elif path == "/v1/zapier/connect" and method == "POST":
+                        if not self._zapier_client_id or not self._zapier_redirect_uri:
+                            raise Denied(503, "zapier_not_configured")
+                        from . import zapier_oauth
+                        state = secrets.token_urlsafe(24)
+                        verifier, challenge = zapier_oauth.generate_pkce_pair()
+                        self.store.create_oauth_pending(identity["id"], state, verifier)
+                        authorize_url = zapier_oauth.build_authorize_url(
+                            self._zapier_client_id, self._zapier_redirect_uri, state, challenge)
+                        status, result = 200, {"authorize_url": authorize_url}
+
+                    elif path == "/v1/zapier/key" and method == "DELETE":
+                        self.store.clear_zapier(identity["id"])
                         status, result = 200, {"status": "disconnected"}
 
                     elif path == "/v1/composio/toolkits" and method == "POST":
@@ -351,11 +459,8 @@ class App:
                                                 {"role": "system", "content": "Facts the user asked Kurt to remember about them:\n" + account_memory},
                                                 *gateway_messages,
                                             ]
-                                        composio_key = self.store.get_composio_key(tenant)
-                                        gateway_kwargs = {}
-                                        if composio_key:
-                                            gateway_kwargs = {"composio_key": composio_key,
-                                                              "composio_tools": self.store.get_composio_tools(tenant)}
+                                        mcp_connections = await self._mcp_connections_for(tenant)
+                                        gateway_kwargs = {"mcp_connections": mcp_connections} if mcp_connections else {}
                                         response = await self.gateway.chat(gateway_messages, **gateway_kwargs)
                                     if shared:
                                         reply = response["content"]
@@ -613,7 +718,9 @@ def create_app():
               "process only. Any at-rest secret encrypted with it (e.g. a saved Composio key) "
               "becomes unreadable on the next restart. Set it explicitly in production.", file=sys.stderr)
     return App(Store(root, fernet_key=secret_key), gateway, runner, require_https=require_https,
-               allowed_origin=allowed_origin, iap_config=iap_config, media=media)
+               allowed_origin=allowed_origin, iap_config=iap_config, media=media,
+               zapier_client_id=os.environ.get("KURT_SAAS_ZAPIER_CLIENT_ID"),
+               zapier_redirect_uri=os.environ.get("KURT_SAAS_ZAPIER_REDIRECT_URI"))
 
 
 def _load_iap_config():

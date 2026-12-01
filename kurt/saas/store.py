@@ -64,6 +64,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, label TEXT NOT NULL, created REAL NOT NULL, last_seen REAL, revoked INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS device_actions(id TEXT PRIMARY KEY, tenant TEXT NOT NULL, device_id TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL, result TEXT, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS pairing_codes(code TEXT PRIMARY KEY, tenant TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS oauth_pending(state TEXT PRIMARY KEY, tenant TEXT NOT NULL, code_verifier TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL);
             ''')
             try:
                 db.execute("ALTER TABLE tokens ADD COLUMN device_id TEXT")
@@ -71,7 +72,9 @@ class Store:
                 pass  # Column already added by an earlier run.
             for column in ("mfa_secret TEXT", "mfa_pending_secret TEXT",
                             "mfa_enabled INTEGER NOT NULL DEFAULT 0", "mfa_backup_codes TEXT",
-                            "memory TEXT", "composio_key TEXT", "composio_tools TEXT"):
+                            "memory TEXT", "composio_key TEXT", "composio_tools TEXT",
+                            "zapier_access_token TEXT", "zapier_refresh_token TEXT",
+                            "zapier_token_expires REAL", "zapier_tools TEXT"):
                 try:
                     db.execute(f"ALTER TABLE accounts ADD COLUMN {column}")
                 except sqlite3.OperationalError:
@@ -218,6 +221,62 @@ class Store:
     def clear_composio_key(self, tenant):
         with self.db() as db:
             db.execute("UPDATE accounts SET composio_key=NULL, composio_tools=NULL WHERE tenant=?", (tenant,))
+
+    def create_oauth_pending(self, tenant, state, code_verifier, ttl_seconds=600):
+        """Bridges the gap between /v1/zapier/connect (authenticated, same
+        tab) and /v1/zapier/callback (unauthenticated -- it's a redirect
+        landing from mcp.zapier.com, where SameSite=Strict would drop the
+        session cookie anyway). The state value itself is the only proof
+        the callback has; Zapier echoes it back verbatim per the OAuth spec,
+        same anti-CSRF role as the `state` param always plays."""
+        now = time.time()
+        with self.db() as db:
+            db.execute("DELETE FROM oauth_pending WHERE expires<=?", (now,))
+            db.execute("INSERT INTO oauth_pending VALUES(?,?,?,?,?)",
+                       (state, tenant, code_verifier, now, now + ttl_seconds))
+
+    def consume_oauth_pending(self, state):
+        now = time.time()
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT tenant, code_verifier, expires FROM oauth_pending WHERE state=?", (state,)).fetchone()
+            if row is None or row["expires"] <= now:
+                db.rollback()
+                return None
+            db.execute("DELETE FROM oauth_pending WHERE state=?", (state,))
+            db.commit()
+        return row["tenant"], row["code_verifier"]
+
+    def set_zapier_tokens(self, tenant, access_token, refresh_token, expires_at, tools):
+        encrypted_access = self._fernet.encrypt(access_token.encode()).decode()
+        encrypted_refresh = self._fernet.encrypt(refresh_token.encode()).decode() if refresh_token else None
+        with self.db() as db:
+            db.execute(
+                "UPDATE accounts SET zapier_access_token=?, zapier_refresh_token=?, zapier_token_expires=?, zapier_tools=? WHERE tenant=?",
+                (encrypted_access, encrypted_refresh, expires_at, json.dumps(tools), tenant))
+
+    def get_zapier_tokens(self, tenant):
+        from cryptography.fernet import InvalidToken
+        with self.db() as db:
+            row = db.execute(
+                "SELECT zapier_access_token, zapier_refresh_token, zapier_token_expires, zapier_tools FROM accounts WHERE tenant=?",
+                (tenant,)).fetchone()
+        if row is None or not row["zapier_access_token"]:
+            return None
+        try:
+            access_token = self._fernet.decrypt(row["zapier_access_token"].encode()).decode()
+            refresh_token = (self._fernet.decrypt(row["zapier_refresh_token"].encode()).decode()
+                             if row["zapier_refresh_token"] else None)
+        except InvalidToken:
+            return None  # KURT_SAAS_SECRET_KEY rotated since this was saved.
+        return {"access_token": access_token, "refresh_token": refresh_token,
+                "expires_at": row["zapier_token_expires"], "tools": json.loads(row["zapier_tools"] or "[]")}
+
+    def clear_zapier(self, tenant):
+        with self.db() as db:
+            db.execute(
+                "UPDATE accounts SET zapier_access_token=NULL, zapier_refresh_token=NULL, zapier_token_expires=NULL, zapier_tools=NULL WHERE tenant=?",
+                (tenant,))
 
     def begin_mfa_enrollment(self, tenant, secret):
         """Stash a not-yet-active secret; a later confirm_mfa_enrollment()

@@ -22,6 +22,62 @@ export default function Connectors({ client }: { client: KurtClient }) {
   const [composioError, setComposioError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Zapier's MCP gateway is a real OAuth 2.0 + PKCE server (kurt/saas/zapier_oauth.py),
+  // not a bring-your-own key -- the callback lands server-side in a new tab
+  // (kurt/saas/app.py's /v1/zapier/callback), so this page polls /v1/zapier/status
+  // after opening the authorize URL to notice when that tab finishes.
+  const [zapierConnected, setZapierConnected] = useState<boolean | null>(null);
+  const [zapierBusy, setZapierBusy] = useState(false);
+  const [zapierError, setZapierError] = useState<string | null>(null);
+
+  useEffect(() => {
+    client.zapierStatus().then(({ connected: isConnected }) => setZapierConnected(isConnected)).catch(() => setZapierConnected(false));
+  }, [client]);
+
+  async function connectZapier() {
+    if (zapierBusy) return;
+    setZapierBusy(true);
+    setZapierError(null);
+    try {
+      const { authorize_url: authorizeUrl } = await client.connectZapier();
+      window.open(authorizeUrl, '_blank', 'noopener,noreferrer');
+      let attempts = 0;
+      const poll = setInterval(async () => {
+        attempts += 1;
+        try {
+          const { connected: isConnected } = await client.zapierStatus();
+          if (isConnected) {
+            setZapierConnected(true);
+            setZapierBusy(false);
+            clearInterval(poll);
+          } else if (attempts >= 60) {
+            setZapierBusy(false);
+            clearInterval(poll);
+          }
+        } catch {
+          setZapierBusy(false);
+          clearInterval(poll);
+        }
+      }, 2000);
+    } catch {
+      setZapierError('Hindi na-initiate ang koneksyon kay Zapier.');
+      setZapierBusy(false);
+    }
+  }
+
+  async function disconnectZapier() {
+    setZapierBusy(true);
+    setZapierError(null);
+    try {
+      await client.disconnectZapier();
+      setZapierConnected(false);
+    } catch {
+      setZapierError('Hindi na-disconnect.');
+    } finally {
+      setZapierBusy(false);
+    }
+  }
+
   const PAGE_SIZE = 60;
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
@@ -146,6 +202,31 @@ export default function Connectors({ client }: { client: KurtClient }) {
               {busy ? 'Sinusubukan…' : 'Ikonekta'}
             </button>
           </form>
+        )}
+      </div>
+
+      <div className="kurt-devices" style={{ marginBottom: 20 }}>
+        <div className="kurt-topbar">
+          <span>Zapier</span>
+        </div>
+        <p>
+          Ikonekta ang <a href="https://zapier.com" target="_blank" rel="noreferrer">Zapier</a> account mo para magamit ni
+          Kurt ang 9,000+ apps na nakonekta mo na dun (Gmail, Sheets, Slack, atbp.).
+        </p>
+        {zapierError && <div className="kurt-error">{zapierError}</div>}
+        {zapierConnected === null ? null : zapierConnected ? (
+          <div className="kurt-device-row">
+            <p>✅ Konektado sa Zapier.</p>
+            <button type="button" className="kurt-link-button" onClick={disconnectZapier} disabled={zapierBusy}>
+              I-disconnect
+            </button>
+          </div>
+        ) : (
+          <div className="kurt-device-row">
+            <button className="kurt-button" type="button" onClick={connectZapier} disabled={zapierBusy}>
+              {zapierBusy ? 'Hinihintay ang login sa bagong tab…' : 'Ikonekta sa Zapier'}
+            </button>
+          </div>
         )}
       </div>
 

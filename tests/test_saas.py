@@ -654,8 +654,11 @@ class ComposioTests(unittest.IsolatedAsyncioTestCase):
         thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
         await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
         kwargs = self.gateway.kwargs_calls[-1]
-        self.assertEqual(kwargs['composio_key'], 'ck_real')
-        self.assertEqual(kwargs['composio_tools'][0]['name'], 'COMPOSIO_SEARCH_TOOLS')
+        connections = kwargs['mcp_connections']
+        self.assertEqual(len(connections), 1)
+        self.assertEqual(connections[0]['name'], 'composio')
+        self.assertEqual(connections[0]['headers'], {'x-consumer-api-key': 'ck_real'})
+        self.assertEqual(connections[0]['tools'][0]['name'], 'COMPOSIO_SEARCH_TOOLS')
 
     async def test_no_connection_means_no_composio_kwargs_sent(self):
         thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
@@ -738,6 +741,132 @@ class ComposioTests(unittest.IsolatedAsyncioTestCase):
         with patch('kurt.core.mcp_client.call_tool', new_callable=AsyncMock, return_value='not json'):
             response = await self.client.post('/v1/composio/connect', json={'toolkit': 'github'}, headers=self.auth)
         self.assertEqual(response.status_code, 502)
+
+
+class ZapierOAuthTests(unittest.IsolatedAsyncioTestCase):
+    """Zapier's MCP gateway (https://mcp.zapier.com/api/v1/connect) is a
+    full OAuth 2.0 + PKCE resource server (confirmed live against the real
+    endpoint), unlike Composio's static key -- see kurt/saas/zapier_oauth.py.
+    /v1/zapier/connect starts the flow (state + PKCE verifier stashed via
+    Store.create_oauth_pending); /v1/zapier/callback is the unauthenticated
+    redirect landing that exchanges the code for tokens."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.gateway = RecordingGateway()
+        self.app = App(self.store, self.gateway, zapier_client_id='test-client-id',
+                       zapier_redirect_uri='https://test.example/v1/zapier/callback')
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        signup = await self.client.post(
+            '/v1/signup', json={'email': 'zapier@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+
+    async def test_status_defaults_to_disconnected(self):
+        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_connect_requires_server_configuration(self):
+        unconfigured = App(Store(self.tmp.name), RecordingGateway())
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=unconfigured), base_url='https://test') as client:
+            signup = await client.post(
+                '/v1/signup', json={'email': 'unconfigured@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+            auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+            response = await client.post('/v1/zapier/connect', json={}, headers=auth)
+        self.assertEqual(response.status_code, 503)
+
+    async def test_connect_returns_a_real_authorize_url(self):
+        response = await self.client.post('/v1/zapier/connect', json={}, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        url = response.json()['authorize_url']
+        self.assertIn('https://mcp.zapier.com/oauth/authorize', url)
+        self.assertIn('client_id=test-client-id', url)
+        self.assertIn('code_challenge=', url)
+
+    async def test_callback_rejects_missing_code_or_state(self):
+        response = await self.client.get('/v1/zapier/callback', params={'state': 'x'})
+        self.assertEqual(response.status_code, 400)
+
+    async def test_callback_rejects_an_unknown_or_expired_state(self):
+        response = await self.client.get('/v1/zapier/callback', params={'code': 'abc', 'state': 'never-issued'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'invalid_or_expired_state')
+
+    async def test_callback_surfaces_authorization_denied(self):
+        response = await self.client.get('/v1/zapier/callback', params={'error': 'access_denied'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'zapier_authorization_denied')
+
+    async def test_callback_exchanges_code_and_connects(self):
+        from kurt.core.mcp_client import MCPTool
+        connect = await self.client.post('/v1/zapier/connect', json={}, headers=self.auth)
+        state = connect.json()['authorize_url'].split('state=')[1].split('&')[0]
+        fake_tokens = {'access_token': 'at_123', 'refresh_token': 'rt_456', 'expires_in': 3600}
+        fake_tools = [MCPTool(name='ZAP_SEND_SLACK_MESSAGE', description='Send a Slack message', input_schema={})]
+        with patch('kurt.saas.zapier_oauth.exchange_code', new_callable=AsyncMock, return_value=fake_tokens), \
+             patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock, return_value=fake_tools):
+            response = await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'status': 'connected', 'tool_count': 1})
+        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(), {'connected': True})
+
+    async def test_callback_state_is_single_use(self):
+        from kurt.core.mcp_client import MCPTool
+        connect = await self.client.post('/v1/zapier/connect', json={}, headers=self.auth)
+        state = connect.json()['authorize_url'].split('state=')[1].split('&')[0]
+        with patch('kurt.saas.zapier_oauth.exchange_code', new_callable=AsyncMock,
+                   return_value={'access_token': 'at', 'refresh_token': 'rt', 'expires_in': 3600}), \
+             patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
+            second = await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
+        self.assertEqual(second.status_code, 400)
+
+    async def test_disconnect_clears_tokens(self):
+        from kurt.core.mcp_client import MCPTool
+        connect = await self.client.post('/v1/zapier/connect', json={}, headers=self.auth)
+        state = connect.json()['authorize_url'].split('state=')[1].split('&')[0]
+        with patch('kurt.saas.zapier_oauth.exchange_code', new_callable=AsyncMock,
+                   return_value={'access_token': 'at', 'refresh_token': 'rt', 'expires_in': 3600}), \
+             patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
+        deleted = await self.client.delete('/v1/zapier/key', headers=self.auth)
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual((await self.client.get('/v1/zapier/status', headers=self.auth)).json(), {'connected': False})
+
+    async def test_zapier_tools_are_threaded_into_the_gateway_chat_call(self):
+        from kurt.core.mcp_client import MCPTool
+        connect = await self.client.post('/v1/zapier/connect', json={}, headers=self.auth)
+        state = connect.json()['authorize_url'].split('state=')[1].split('&')[0]
+        with patch('kurt.saas.zapier_oauth.exchange_code', new_callable=AsyncMock,
+                   return_value={'access_token': 'at_123', 'refresh_token': 'rt_456', 'expires_in': 3600}), \
+             patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='ZAP_SEND_SLACK_MESSAGE', description='', input_schema={})]):
+            await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        connections = self.gateway.kwargs_calls[-1]['mcp_connections']
+        self.assertEqual(connections[0]['name'], 'zapier')
+        self.assertEqual(connections[0]['headers'], {'Authorization': 'Bearer at_123'})
+        self.assertEqual(connections[0]['tools'][0]['name'], 'ZAP_SEND_SLACK_MESSAGE')
+
+    async def test_expired_access_token_is_refreshed_transparently(self):
+        from kurt.core.mcp_client import MCPTool
+        connect = await self.client.post('/v1/zapier/connect', json={}, headers=self.auth)
+        state = connect.json()['authorize_url'].split('state=')[1].split('&')[0]
+        with patch('kurt.saas.zapier_oauth.exchange_code', new_callable=AsyncMock,
+                   return_value={'access_token': 'stale_token', 'refresh_token': 'rt_456', 'expires_in': -10}), \
+             patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='ZAP_X', description='', input_schema={})]):
+            await self.client.get('/v1/zapier/callback', params={'code': 'auth-code', 'state': state})
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        with patch('kurt.saas.zapier_oauth.refresh_access_token', new_callable=AsyncMock,
+                   return_value={'access_token': 'fresh_token', 'refresh_token': 'rt_456', 'expires_in': 3600}) as refresh_mock:
+            await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        refresh_mock.assert_awaited_once_with('test-client-id', 'rt_456')
+        connections = self.gateway.kwargs_calls[-1]['mcp_connections']
+        self.assertEqual(connections[0]['headers'], {'Authorization': 'Bearer fresh_token'})
 
 
 class CatalogAndConnectorsTests(unittest.IsolatedAsyncioTestCase):
