@@ -658,6 +658,22 @@ body {
   font-size: 0.86rem;
 }
 
+.kurt-connector-button {
+  background: var(--bg-raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kurt-connector-button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.kurt-connector-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .kurt-memory-field {
   font-family: inherit;
   resize: vertical;

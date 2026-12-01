@@ -682,6 +682,48 @@ class ComposioTests(unittest.IsolatedAsyncioTestCase):
         rotated = Store(self.tmp.name, fernet_key=Fernet.generate_key())
         self.assertIsNone(rotated.get_composio_key(account['tenant']))
 
+    async def test_toolkit_search_finds_real_composio_slugs(self):
+        response = await self.client.post('/v1/composio/toolkits', json={'query': 'github', 'limit': 5}, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertGreater(body['total'], 0)
+        self.assertTrue(any(item['slug'] == 'github' for item in body['items']))
+        self.assertTrue(all({'slug', 'name'} == set(item) for item in body['items']))
+
+    async def test_connect_requires_an_existing_composio_connection_first(self):
+        response = await self.client.post('/v1/composio/connect', json={'toolkit': 'github'}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'composio_not_connected')
+
+    async def test_connect_rejects_a_toolkit_not_in_the_real_catalog(self):
+        from kurt.core.mcp_client import MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.post('/v1/composio/key', json={'key': 'ck_real'}, headers=self.auth)
+        response = await self.client.post('/v1/composio/connect', json={'toolkit': 'not-a-real-toolkit'}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'unknown_toolkit')
+
+    async def test_connect_initiates_and_returns_the_redirect_url(self):
+        from kurt.core.mcp_client import MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.post('/v1/composio/key', json={'key': 'ck_real'}, headers=self.auth)
+        fake_response = json.dumps({"data": {"results": {"github": {"redirect_url": "https://connect.composio.dev/link/abc"}}}})
+        with patch('kurt.core.mcp_client.call_tool', new_callable=AsyncMock, return_value=fake_response):
+            response = await self.client.post('/v1/composio/connect', json={'toolkit': 'github'}, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'redirect_url': 'https://connect.composio.dev/link/abc'})
+
+    async def test_connect_surfaces_a_clean_error_when_composio_response_is_unparseable(self):
+        from kurt.core.mcp_client import MCPTool
+        with patch('kurt.core.mcp_client.probe_connection', new_callable=AsyncMock,
+                   return_value=[MCPTool(name='X', description='', input_schema={})]):
+            await self.client.post('/v1/composio/key', json={'key': 'ck_real'}, headers=self.auth)
+        with patch('kurt.core.mcp_client.call_tool', new_callable=AsyncMock, return_value='not json'):
+            response = await self.client.post('/v1/composio/connect', json={'toolkit': 'github'}, headers=self.auth)
+        self.assertEqual(response.status_code, 502)
+
 
 class CatalogAndConnectorsTests(unittest.IsolatedAsyncioTestCase):
     """Read-only browse/search over the two existing CLI catalogs: 30,000

@@ -16,9 +16,10 @@ from . import iap, iap_apple, iap_google, iap_huawei
 from .auth import hash_password, valid_email, valid_password, verify_password
 from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
-from .protocol import (MAX_BODY, MAX_OUTPUT, catalog_request, chat_request, composio_key_request,
-                        connector_request, decode, device_action_request, memory_request, mfa_code_request,
-                        native_request, pair_request, recent_chat, scrub, thread_title_request)
+from .protocol import (MAX_BODY, MAX_OUTPUT, catalog_request, chat_request, composio_connect_request,
+                        composio_key_request, composio_toolkit_search_request, connector_request, decode,
+                        device_action_request, memory_request, mfa_code_request, native_request, pair_request,
+                        recent_chat, scrub, thread_title_request)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
 from .totp import generate_secret, provisioning_uri, verify_totp
@@ -205,6 +206,34 @@ class App:
                     elif path == "/v1/composio/key" and method == "DELETE":
                         self.store.clear_composio_key(identity["id"])
                         status, result = 200, {"status": "disconnected"}
+
+                    elif path == "/v1/composio/toolkits" and method == "POST":
+                        data = composio_toolkit_search_request(await self._read_json(receive, headers))
+                        from kurt.hub.composio import toolkit_catalog
+                        needle = data["query"].strip().casefold()
+                        matched = [t for t in toolkit_catalog()
+                                   if not needle or needle in (t["slug"] + " " + t["name"]).casefold()]
+                        status, result = 200, {"total": len(matched), "items": matched[:data["limit"]]}
+
+                    elif path == "/v1/composio/connect" and method == "POST":
+                        data = composio_connect_request(await self._read_json(receive, headers))
+                        composio_key = self.store.get_composio_key(identity["id"])
+                        if not composio_key:
+                            raise Denied(400, "composio_not_connected")
+                        from kurt.hub.composio import toolkit_catalog
+                        if data["toolkit"] not in {t["slug"] for t in toolkit_catalog()}:
+                            raise Denied(400, "unknown_toolkit")
+                        from kurt.core.mcp_client import MCPConnection, call_tool, COMPOSIO_MCP_URL
+                        conn = MCPConnection(name="composio", transport="http", url=COMPOSIO_MCP_URL,
+                                             headers={"x-consumer-api-key": composio_key})
+                        raw = await call_tool(conn, "COMPOSIO_MANAGE_CONNECTIONS",
+                                              {"toolkits": [{"name": data["toolkit"], "action": "add"}]})
+                        try:
+                            parsed = json.loads(raw)
+                            redirect_url = parsed["data"]["results"][data["toolkit"]]["redirect_url"]
+                        except (ValueError, KeyError, TypeError):
+                            raise Denied(502, "composio_connect_failed")
+                        status, result = 200, {"redirect_url": redirect_url}
 
                     elif path == "/v1/connectors" and method == "POST":
                         data = connector_request(await self._read_json(receive, headers))

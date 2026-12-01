@@ -168,6 +168,14 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
         method: 'POST', body: JSON.stringify({ query, limit }),
       }),
     composioStatus: () => request<{ connected: boolean }>('/v1/composio/status'),
+    searchComposioToolkits: (query: string, limit = 50) =>
+      request<{ total: number; items: { slug: string; name: string }[] }>('/v1/composio/toolkits', {
+        method: 'POST', body: JSON.stringify({ query, limit }),
+      }),
+    connectComposioToolkit: (toolkit: string) =>
+      request<{ redirect_url: string }>('/v1/composio/connect', {
+        method: 'POST', body: JSON.stringify({ toolkit }),
+      }),
     saveComposioKey: (key: string) =>
       request<{ status: string; tool_count: number }>('/v1/composio/key', {
         method: 'POST', body: JSON.stringify({ key }),

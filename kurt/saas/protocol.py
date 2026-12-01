@@ -66,6 +66,27 @@ def pair_request(value):
     return {"code": code, "label": label}
 
 
+def composio_toolkit_search_request(value):
+    if set(value) - {"query", "limit"}:
+        raise ValueError("Expected query and limit only")
+    query = value.get("query", "")
+    if not isinstance(query, str) or len(query) > 200:
+        raise ValueError("Invalid toolkit query")
+    limit = value.get("limit", 50)
+    if not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise ValueError("limit must be an integer from 1 to 200")
+    return {"query": query, "limit": limit}
+
+
+def composio_connect_request(value):
+    if set(value) != {"toolkit"}:
+        raise ValueError("Expected toolkit only")
+    toolkit = value["toolkit"]
+    if not isinstance(toolkit, str) or not 1 <= len(toolkit) <= 100:
+        raise ValueError("Invalid toolkit")
+    return {"toolkit": toolkit}
+
+
 def composio_key_request(value):
     if set(value) != {"key"}:
         raise ValueError("Expected key only")

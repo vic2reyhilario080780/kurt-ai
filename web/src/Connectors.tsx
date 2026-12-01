@@ -1,14 +1,20 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Connector, KurtClient } from './api-client/client';
+import { KurtClient } from './api-client/client';
+
+interface Toolkit {
+  slug: string;
+  name: string;
+}
 
 /**
- * Read-only directory of ~6,600 third-party app/service names from the
- * CLI's kurt/skills/*.py catalogs (see kurt/skills/manager.py's
- * all_connectors()), plus the one connector that actually works: a
- * bring-your-own Composio consumer key (see kurt/saas/app.py's
- * /v1/composio/key), which plugs Kurt's hosted chat into Composio's MCP
- * gateway at https://connect.composio.dev/mcp for the ~6,600+ apps Composio
- * itself supports (Gmail, Slack, GitHub, ...).
+ * Real, clickable Composio toolkit directory (1,633 actual connectable
+ * apps -- see kurt/hub/composio.py's toolkit_catalog(), sourced from
+ * Composio's own public toolkit list, not kurt/skills/*.py's much larger
+ * but unrelated app-name directory). Clicking one calls
+ * /v1/composio/connect, which asks Composio's COMPOSIO_MANAGE_CONNECTIONS
+ * tool to start a connection and opens the returned link -- Composio's own
+ * hosted page then handles OAuth or an API-key/token form, whichever that
+ * app needs, exactly like `kurt connect <app>` does locally.
  */
 export default function Connectors({ client }: { client: KurtClient }) {
   const [connected, setConnected] = useState<boolean | null>(null);
@@ -17,9 +23,10 @@ export default function Connectors({ client }: { client: KurtClient }) {
   const [busy, setBusy] = useState(false);
 
   const [query, setQuery] = useState('');
-  const [items, setItems] = useState<Connector[]>([]);
+  const [items, setItems] = useState<Toolkit[]>([]);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [connectingSlug, setConnectingSlug] = useState<string | null>(null);
 
   useEffect(() => {
     client.composioStatus().then(({ connected: isConnected }) => setConnected(isConnected)).catch(() => setConnected(false));
@@ -27,9 +34,9 @@ export default function Connectors({ client }: { client: KurtClient }) {
 
   useEffect(() => {
     const timeout = setTimeout(() => {
-      client.searchConnectors(query, 50)
+      client.searchComposioToolkits(query, 60)
         .then(({ items: found, total: count }) => { setItems(found); setTotal(count); setError(null); })
-        .catch(() => setError('Hindi ma-search ang connectors directory.'));
+        .catch(() => setError('Hindi ma-search ang toolkit directory.'));
     }, 200);
     return () => clearTimeout(timeout);
   }, [client, query]);
@@ -63,6 +70,20 @@ export default function Connectors({ client }: { client: KurtClient }) {
     }
   }
 
+  async function connectToolkit(slug: string) {
+    if (!connected || connectingSlug) return;
+    setConnectingSlug(slug);
+    setError(null);
+    try {
+      const { redirect_url: redirectUrl } = await client.connectComposioToolkit(slug);
+      window.open(redirectUrl, '_blank', 'noopener,noreferrer');
+    } catch {
+      setError(`Hindi na-initiate ang connect para sa ${slug}.`);
+    } finally {
+      setConnectingSlug(null);
+    }
+  }
+
   return (
     <div>
       <div className="kurt-devices" style={{ marginBottom: 20 }}>
@@ -71,12 +92,12 @@ export default function Connectors({ client }: { client: KurtClient }) {
         </div>
         <p>
           Ikonekta ang sarili mong <a href="https://app.composio.dev" target="_blank" rel="noreferrer">Composio</a> account
-          para magamit ni Kurt ang mga apps na totoong na-connect mo doon (Gmail, Slack, GitHub, atbp.) sa chat.
+          (MCP consumer key) para magamit ni Kurt ang mga apps na ikonekta mo sa ibaba.
         </p>
         {composioError && <div className="kurt-error">{composioError}</div>}
         {connected === null ? null : connected ? (
           <div className="kurt-device-row">
-            <p>✅ Konektado. Available na ngayon ang mga Composio tool sa Chat mode.</p>
+            <p>✅ Konektado. I-click ang kahit anong app sa ibaba para ikonekta ito.</p>
             <button type="button" className="kurt-link-button" onClick={disconnectComposio} disabled={busy}>
               I-disconnect
             </button>
@@ -99,23 +120,30 @@ export default function Connectors({ client }: { client: KurtClient }) {
 
       <div className="kurt-devices">
         <p>
-          Direktoryo lang ito ng mga app/service na kilala ni Kurt ({total.toLocaleString()} kung walang filter) —{' '}
-          <strong>hindi pa ito mga totoong koneksyon</strong>. Ikonekta sa itaas ang Composio para talagang magamit ang
-          mga ito.
+          {connected
+            ? <>I-click ang isang app para simulan ang koneksyon — magbubukas ito sa bagong tab, doon mo tatapusin ang login o API key.</>
+            : <>Ikonekta muna ang Composio sa itaas bago ma-click ang mga app na ito.</>}
+          {' '}({total.toLocaleString()} apps kung walang filter)
         </p>
         {error && <div className="kurt-error">{error}</div>}
         <input
           className="kurt-field"
-          placeholder="Maghanap ng app o service (hal. Stripe, GitHub, Gmail)…"
+          placeholder="Maghanap ng app (hal. Stripe, GitHub, Gmail)…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
         <div className="kurt-connector-list">
-          {items.map((item, index) => (
-            <div key={`${item.name}-${index}`} className="kurt-connector-row">
+          {items.map((item) => (
+            <button
+              key={item.slug}
+              type="button"
+              className="kurt-connector-row kurt-connector-button"
+              onClick={() => connectToolkit(item.slug)}
+              disabled={!connected || connectingSlug !== null}
+            >
               <strong>{item.name}</strong>
-              <span className="kurt-subtle">{item.category.replace(/_/g, ' ')}</span>
-            </div>
+              <span className="kurt-subtle">{connectingSlug === item.slug ? 'Nagbubukas…' : item.slug}</span>
+            </button>
           ))}
         </div>
         {total > items.length && (

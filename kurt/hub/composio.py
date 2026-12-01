@@ -97,6 +97,23 @@ COMPOSIO_APPS = {
     ],
 }
 
+_toolkit_catalog_cache: list | None = None
+
+
+def toolkit_catalog() -> list[dict]:
+    """Every real, connectable Composio toolkit slug (not kurt/skills/*.py's
+    much larger but unrelated app-name directory -- those aren't Composio
+    toolkits and can't be passed to COMPOSIO_MANAGE_CONNECTIONS), with a
+    friendlier display name where the curated COMPOSIO_APPS set has one."""
+    global _toolkit_catalog_cache
+    if _toolkit_catalog_cache is None:
+        nice_names = {slug: name for entries in COMPOSIO_APPS.values() for slug, name, _ in entries}
+        _toolkit_catalog_cache = [
+            {"slug": slug, "name": nice_names.get(slug, slug.replace("_", " ").replace("-", " ").title())}
+            for slug in load_toolkits()
+        ]
+    return _toolkit_catalog_cache
+
 
 def get_composio_key() -> str | None:
     """Get Composio API key from env"""
