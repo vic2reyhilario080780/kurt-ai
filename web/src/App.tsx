@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, KurtClient, MediaKind, Tenant, Thread, createKurtClient } from './api-client/client';
 import AuthForm from './AuthForm';
 import Chat from './Chat';
+import Connectors from './Connectors';
 import Customize from './Customize';
 import Devices from './Devices';
 import Memory from './Memory';
@@ -15,6 +16,7 @@ const defaultClient = createKurtClient({
 const PAGE_TITLES: Record<Exclude<View, 'chat'>, string> = {
   customize: 'Customize',
   memory: 'Memory',
+  connectors: 'Connectors',
   devices: 'Devices',
   security: 'Security',
 };
@@ -139,6 +141,7 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
                 <Customize client={client} mode={mode} onModeChange={setMode} skillId={skillId} onSkillChange={setSkillId} />
               )}
               {view === 'memory' && <Memory client={client} />}
+              {view === 'connectors' && <Connectors client={client} />}
               {view === 'devices' && <Devices client={client} />}
               {view === 'security' && <Security client={client} />}
             </>

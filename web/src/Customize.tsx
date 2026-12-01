@@ -28,12 +28,19 @@ export default function Customize({
 }) {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
     client.listSkills()
       .then(({ skills: list }) => setSkills(list))
       .catch(() => setError('Hindi ma-load ang listahan ng skills.'));
   }, [client]);
+
+  const needle = search.trim().toLowerCase();
+  const filteredSkills = needle
+    ? skills.filter((skill) => skill.name.toLowerCase().includes(needle) || skill.description.toLowerCase().includes(needle))
+    : skills;
+  const activeSkill = skills.find((skill) => skill.id === skillId);
 
   return (
     <div className="kurt-customize">
@@ -58,21 +65,30 @@ export default function Customize({
       <section>
         <h2>Skill</h2>
         <p className="kurt-subtle">
-          Pumili ng expertise na ipapapatupad kay Kurt sa susunod mong mensahe sa Chat mode. Isang beses lang bago
-          mo ito palitan o alisin — hindi ito nananatili pagkatapos.
+          Pumili ng expertise na ipapapatupad kay Kurt sa susunod mong mensahe sa Chat mode ({skills.length}{' '}
+          available). Isang beses lang bago mo ito palitan o alisin — hindi ito nananatili pagkatapos.
+          {activeSkill && <> Kasalukuyang pinili: <strong>{activeSkill.name}</strong>.</>}
         </p>
         {error && <div className="kurt-error">{error}</div>}
+        <input
+          className="kurt-field"
+          placeholder="Maghanap ng skill (hal. chess, seo, legal, cooking)…"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
         <div className="kurt-option-grid">
-          <button
-            type="button"
-            className="kurt-option-card"
-            aria-current={skillId === '' ? 'true' : undefined}
-            onClick={() => onSkillChange('')}
-          >
-            <strong>Wala</strong>
-            <span className="kurt-subtle">Ordinaryong sagot, walang forced na expertise.</span>
-          </button>
-          {skills.map((skill) => (
+          {!needle && (
+            <button
+              type="button"
+              className="kurt-option-card"
+              aria-current={skillId === '' ? 'true' : undefined}
+              onClick={() => onSkillChange('')}
+            >
+              <strong>Wala</strong>
+              <span className="kurt-subtle">Ordinaryong sagot, walang forced na expertise.</span>
+            </button>
+          )}
+          {filteredSkills.slice(0, 60).map((skill) => (
             <button
               key={skill.id}
               type="button"
@@ -85,6 +101,9 @@ export default function Customize({
             </button>
           ))}
         </div>
+        {filteredSkills.length > 60 && (
+          <p className="kurt-subtle">...at {filteredSkills.length - 60} pang skill. Paghusayin ang paghahanap para makita.</p>
+        )}
       </section>
     </div>
   );

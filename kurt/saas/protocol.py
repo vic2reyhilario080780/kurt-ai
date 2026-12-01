@@ -66,6 +66,33 @@ def pair_request(value):
     return {"code": code, "label": label}
 
 
+def connector_request(value):
+    if set(value) - {"query", "limit"}:
+        raise ValueError("Expected query and limit only")
+    query = value.get("query", "")
+    if not isinstance(query, str) or len(query) > 200:
+        raise ValueError("Invalid connector query")
+    limit = value.get("limit", 50)
+    if not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise ValueError("limit must be an integer from 1 to 200")
+    return {"query": query, "limit": limit}
+
+
+def catalog_request(value):
+    if set(value) - {"query", "kind", "limit"}:
+        raise ValueError("Expected query, kind and limit only")
+    query = value.get("query", "")
+    if not isinstance(query, str) or len(query) > 200:
+        raise ValueError("Invalid catalog query")
+    kind = value.get("kind")
+    if kind is not None and kind not in ("skill", "agent", "plugin"):
+        raise ValueError("kind must be skill, agent or plugin")
+    limit = value.get("limit", 50)
+    if not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise ValueError("limit must be an integer from 1 to 200")
+    return {"query": query, "kind": kind, "limit": limit}
+
+
 MAX_MEMORY_BYTES = 4000
 
 

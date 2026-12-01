@@ -641,6 +641,23 @@ body {
   font-size: 0.8rem;
 }
 
+.kurt-connector-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.kurt-connector-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+}
+
 .kurt-memory-field {
   font-family: inherit;
   resize: vertical;

@@ -33,6 +33,12 @@ export interface Thread {
   updated: number;
 }
 
+export interface Connector {
+  name: string;
+  category: string;
+  module: string;
+}
+
 export interface Skill {
   id: string;
   name: string;
@@ -157,6 +163,10 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
       ),
     listSkills: () => request<{ skills: Skill[] }>('/v1/skills'),
     getMemory: () => request<{ text: string }>('/v1/memory'),
+    searchConnectors: (query: string, limit = 50) =>
+      request<{ total: number; items: Connector[] }>('/v1/connectors', {
+        method: 'POST', body: JSON.stringify({ query, limit }),
+      }),
     setMemory: (text: string) => request<{ status: string }>('/v1/memory', { method: 'POST', body: JSON.stringify({ text }) }),
     chat: (messages: ChatMessage[]) =>
       request<{ request_id: string; result: { model: string; content: string } }>('/v1/chat', {

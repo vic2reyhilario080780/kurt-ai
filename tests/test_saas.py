@@ -557,6 +557,21 @@ class SkillPickerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('copywriting', ids)
         self.assertTrue(all({'id', 'name', 'description'} == set(skill) for skill in skills))
 
+    async def test_lists_the_full_expanded_catalog_not_just_the_original_seven(self):
+        skills = (await self.client.get('/v1/skills', headers=self.auth)).json()['skills']
+        ids = {skill['id'] for skill in skills}
+        self.assertGreater(len(ids), 300)
+        self.assertIn('games.chess', ids)
+
+    async def test_picking_an_expanded_catalog_skill_injects_its_system_prompt(self):
+        from kurt.skills.manager import all_skills
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        response = await self.client.post(
+            f'/v1/threads/{thread_id}', json={'prompt': 'Hi', 'skill_id': 'games.chess'}, headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        sent = self.gateway.calls[-1]
+        self.assertEqual(sent[0]['content'], all_skills()['games.chess']['system_prompt'])
+
     async def test_picked_skill_is_injected_as_a_system_message_for_that_turn_only(self):
         from kurt.skills.manager import BUILTIN_SKILLS
         thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
@@ -582,6 +597,52 @@ class SkillPickerTests(unittest.IsolatedAsyncioTestCase):
         await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
         sent = self.gateway.calls[-1]
         self.assertEqual([m['role'] for m in sent], ['user'])
+
+
+class CatalogAndConnectorsTests(unittest.IsolatedAsyncioTestCase):
+    """Read-only browse/search over the two existing CLI catalogs: 30,000
+    native CSV/JSON workflow recipes (runtime.search(), already usable via
+    the search_native/inspect_native hosted chat tools) and ~6,600 reference
+    app/service names from kurt/skills/*.py's `*_DOMAINS` dicts (a directory
+    only -- none of these are wired into chat; using one for real needs its
+    own API key/OAuth)."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.app = App(self.store, FakeGateway())
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        signup = await self.client.post(
+            '/v1/signup', json={'email': 'catalog@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+
+    async def test_catalog_search_finds_native_workflows(self):
+        response = await self.client.post(
+            '/v1/catalog', json={'query': 'shopee gross_sales', 'kind': 'skill', 'limit': 5}, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        items = response.json()['items']
+        self.assertGreater(len(items), 0)
+        self.assertTrue(all(item['kind'] == 'skill' for item in items))
+
+    async def test_catalog_rejects_invalid_kind(self):
+        response = await self.client.post('/v1/catalog', json={'kind': 'not-a-kind'}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+
+    async def test_connectors_search_finds_known_names_and_respects_limit(self):
+        response = await self.client.post('/v1/connectors', json={'query': 'github', 'limit': 3}, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertLessEqual(len(body['items']), 3)
+        self.assertGreater(body['total'], 0)
+        self.assertTrue(all({'name', 'category', 'module'} == set(item) for item in body['items']))
+
+    async def test_connectors_empty_query_returns_a_bounded_page_of_the_full_directory(self):
+        response = await self.client.post('/v1/connectors', json={}, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertGreater(body['total'], 1000)
+        self.assertEqual(len(body['items']), 50)  # default limit
 
 
 class MemoryTests(unittest.IsolatedAsyncioTestCase):

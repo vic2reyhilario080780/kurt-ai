@@ -16,9 +16,9 @@ from . import iap, iap_apple, iap_google, iap_huawei
 from .auth import hash_password, valid_email, valid_password, verify_password
 from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
-from .protocol import (MAX_BODY, MAX_OUTPUT, chat_request, decode, device_action_request,
-                        memory_request, mfa_code_request, native_request, pair_request, recent_chat, scrub,
-                        thread_title_request)
+from .protocol import (MAX_BODY, MAX_OUTPUT, catalog_request, chat_request, connector_request, decode,
+                        device_action_request, memory_request, mfa_code_request, native_request, pair_request,
+                        recent_chat, scrub, thread_title_request)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
 from .totp import generate_secret, provisioning_uri, verify_totp
@@ -185,11 +185,25 @@ class App:
                         self.store.set_memory(identity["id"], data["text"])
                         status, result = 200, {"status": "saved"}
 
+                    elif path == "/v1/connectors" and method == "POST":
+                        data = connector_request(await self._read_json(receive, headers))
+                        from kurt.skills.manager import all_connectors
+                        needle = data["query"].strip().casefold()
+                        matched = [c for c in all_connectors()
+                                   if not needle or needle in (c["name"] + " " + c["category"]).casefold()]
+                        status, result = 200, {"total": len(matched), "items": matched[:data["limit"]]}
+
+                    elif path == "/v1/catalog" and method == "POST":
+                        data = catalog_request(await self._read_json(receive, headers))
+                        from kurt.capabilities import runtime
+                        status, result = 200, {"items": runtime.search(
+                            data["query"], data["kind"], data["limit"], include_disabled=False)}
+
                     elif path == "/v1/skills" and method == "GET":
-                        from kurt.skills.manager import BUILTIN_SKILLS
+                        from kurt.skills.manager import all_skills
                         status, result = 200, {"skills": [
                             {"id": skill_id, "name": skill["name"], "description": skill["description"]}
-                            for skill_id, skill in BUILTIN_SKILLS.items()
+                            for skill_id, skill in all_skills().items()
                         ]}
 
                     elif path == "/v1/threads" and method == "GET":
@@ -244,8 +258,8 @@ class App:
                                 raise ValueError("Expected image or video with a text prompt")
                             skill_id = data.get("skill_id")
                             if skill_id is not None:
-                                from kurt.skills.manager import BUILTIN_SKILLS
-                                if not isinstance(skill_id, str) or skill_id not in BUILTIN_SKILLS:
+                                from kurt.skills.manager import all_skills
+                                if not isinstance(skill_id, str) or skill_id not in all_skills():
                                     raise ValueError("Invalid skill_id")
                             data = {"messages": [{"role": "user", "content": prompt}]}
                         action = "native" if path == "/v1/native/run" else "chat"
@@ -272,9 +286,9 @@ class App:
                                         # `conversation` below, only this one gateway call.
                                         gateway_messages = [{"role": item["role"], "content": item["content"]} for item in messages]
                                         if skill_id:
-                                            from kurt.skills.manager import BUILTIN_SKILLS
+                                            from kurt.skills.manager import all_skills
                                             gateway_messages = [
-                                                {"role": "system", "content": BUILTIN_SKILLS[skill_id]["system_prompt"]},
+                                                {"role": "system", "content": all_skills()[skill_id]["system_prompt"]},
                                                 *gateway_messages,
                                             ]
                                         account_memory = self.store.get_memory(tenant)

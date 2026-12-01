@@ -14,6 +14,7 @@ and 162 Pull Requests skills from Claude's marketplace.
 import os
 import json
 import shutil
+from functools import lru_cache
 from pathlib import Path
 from rich.console import Console
 from rich.table import Table
@@ -679,6 +680,88 @@ BUILTIN_SKILLS = {
         Focus on Philippine market dynamics."""
     },
 }
+
+
+@lru_cache(maxsize=1)
+def all_skills():
+    """BUILTIN_SKILLS plus every kurt/skills/*.py module's DOMAIN_PROMPTS,
+    merged into the same {id: {name, description, system_prompt}} shape.
+
+    Each catalog file (apis.py, games.py, ...) already carries a
+    DOMAIN_PROMPTS dict of ready-made expertise prompts per domain, but
+    nothing in the CLI ever called into it -- only each file's own
+    unused get_domain_prompt() helper did. This is what actually surfaces
+    them, namespaced as "<module>.<domain>" so they can't collide with a
+    BUILTIN_SKILLS id (which never contains a dot)."""
+    import importlib
+    import pkgutil
+
+    import kurt.skills as skills_pkg
+
+    catalog = dict(BUILTIN_SKILLS)
+    for _, modname, _ in pkgutil.iter_modules(skills_pkg.__path__):
+        if modname in ("manager", "_engine"):
+            continue
+        try:
+            module = importlib.import_module(f"kurt.skills.{modname}")
+        except Exception:
+            continue
+        prompts = getattr(module, "DOMAIN_PROMPTS", None)
+        if not isinstance(prompts, dict):
+            continue
+        for domain, prompt in prompts.items():
+            if not isinstance(domain, str) or not isinstance(prompt, str) or not prompt.strip():
+                continue
+            description = prompt.strip().split(". ", 1)[0].strip()
+            if not description.endswith("."):
+                description += "."
+            catalog[f"{modname}.{domain}"] = {
+                "name": domain.replace("_", " ").replace("-", " ").title(),
+                "description": description[:160],
+                "system_prompt": prompt.strip(),
+            }
+    return catalog
+
+
+@lru_cache(maxsize=1)
+def all_connectors():
+    """Every third-party app/service name referenced across kurt/skills/*.py's
+    `*_DOMAINS` dicts (apis.py's payment_billing: ["Stripe", "PayPal", ...],
+    etc.) -- a discovery directory only. Unlike all_skills()'s prompts, using
+    any of these for real requires its own API key/OAuth (Composio or a
+    direct provider integration); nothing here is wired into chat yet."""
+    import importlib
+    import pkgutil
+
+    import kurt.skills as skills_pkg
+
+    seen = set()
+    connectors = []
+    for _, modname, _ in pkgutil.iter_modules(skills_pkg.__path__):
+        if modname in ("manager", "_engine"):
+            continue
+        try:
+            module = importlib.import_module(f"kurt.skills.{modname}")
+        except Exception:
+            continue
+        for attr_name in dir(module):
+            if not attr_name.endswith("_DOMAINS"):
+                continue
+            domains = getattr(module, attr_name)
+            if not isinstance(domains, dict):
+                continue
+            for category, names in domains.items():
+                if not isinstance(names, list):
+                    continue
+                for name in names:
+                    if not isinstance(name, str) or not name.strip():
+                        continue
+                    key = (modname, category, name)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    connectors.append({"name": name.strip(), "category": category, "module": modname})
+    return connectors
 
 
 def init_skills():
