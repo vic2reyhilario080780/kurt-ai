@@ -4,6 +4,7 @@ import AuthForm from './AuthForm';
 import Chat from './Chat';
 import Customize from './Customize';
 import Devices from './Devices';
+import Memory from './Memory';
 import Security from './Security';
 import Sidebar, { View } from './Sidebar';
 
@@ -13,6 +14,7 @@ const defaultClient = createKurtClient({
 
 const PAGE_TITLES: Record<Exclude<View, 'chat'>, string> = {
   customize: 'Customize',
+  memory: 'Memory',
   devices: 'Devices',
   security: 'Security',
 };
@@ -136,6 +138,7 @@ export default function App({ client = defaultClient }: { client?: KurtClient })
               {view === 'customize' && (
                 <Customize client={client} mode={mode} onModeChange={setMode} skillId={skillId} onSkillChange={setSkillId} />
               )}
+              {view === 'memory' && <Memory client={client} />}
               {view === 'devices' && <Devices client={client} />}
               {view === 'security' && <Security client={client} />}
             </>

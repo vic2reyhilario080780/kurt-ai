@@ -17,7 +17,7 @@ from .auth import hash_password, valid_email, valid_password, verify_password
 from .gateway import GroqGateway, HostedAutoGateway, ProviderUnavailable
 from .media import HostedMedia
 from .protocol import (MAX_BODY, MAX_OUTPUT, chat_request, decode, device_action_request,
-                        mfa_code_request, native_request, pair_request, recent_chat, scrub,
+                        memory_request, mfa_code_request, native_request, pair_request, recent_chat, scrub,
                         thread_title_request)
 from .runner import IsolatedRunner, WorkerUnavailable
 from .store import Denied, Store
@@ -177,6 +177,14 @@ class App:
                     elif path == "/v1/conversation" and method == "GET":
                         status, result = 200, {"messages": self.store.conversation(identity["id"])}
 
+                    elif path == "/v1/memory" and method == "GET":
+                        status, result = 200, {"text": self.store.get_memory(identity["id"])}
+
+                    elif path == "/v1/memory" and method == "POST":
+                        data = memory_request(await self._read_json(receive, headers))
+                        self.store.set_memory(identity["id"], data["text"])
+                        status, result = 200, {"status": "saved"}
+
                     elif path == "/v1/skills" and method == "GET":
                         from kurt.skills.manager import BUILTIN_SKILLS
                         status, result = 200, {"skills": [
@@ -267,6 +275,12 @@ class App:
                                             from kurt.skills.manager import BUILTIN_SKILLS
                                             gateway_messages = [
                                                 {"role": "system", "content": BUILTIN_SKILLS[skill_id]["system_prompt"]},
+                                                *gateway_messages,
+                                            ]
+                                        account_memory = self.store.get_memory(tenant)
+                                        if account_memory:
+                                            gateway_messages = [
+                                                {"role": "system", "content": "Facts the user asked Kurt to remember about them:\n" + account_memory},
                                                 *gateway_messages,
                                             ]
                                         response = await self.gateway.chat(gateway_messages)

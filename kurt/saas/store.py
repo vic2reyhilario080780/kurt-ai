@@ -61,7 +61,8 @@ class Store:
             except sqlite3.OperationalError:
                 pass  # Column already added by an earlier run.
             for column in ("mfa_secret TEXT", "mfa_pending_secret TEXT",
-                            "mfa_enabled INTEGER NOT NULL DEFAULT 0", "mfa_backup_codes TEXT"):
+                            "mfa_enabled INTEGER NOT NULL DEFAULT 0", "mfa_backup_codes TEXT",
+                            "memory TEXT"):
                 try:
                     db.execute(f"ALTER TABLE accounts ADD COLUMN {column}")
                 except sqlite3.OperationalError:
@@ -168,6 +169,15 @@ class Store:
                 "SELECT id, email, password_hash, tenant, mfa_enabled, mfa_secret FROM accounts WHERE tenant=?",
                 (tenant,)).fetchone()
         return dict(row) if row else None
+
+    def get_memory(self, tenant):
+        with self.db() as db:
+            row = db.execute("SELECT memory FROM accounts WHERE tenant=?", (tenant,)).fetchone()
+        return (row["memory"] or "") if row else ""
+
+    def set_memory(self, tenant, text):
+        with self.db() as db:
+            db.execute("UPDATE accounts SET memory=? WHERE tenant=?", (text, tenant))
 
     def begin_mfa_enrollment(self, tenant, secret):
         """Stash a not-yet-active secret; a later confirm_mfa_enrollment()

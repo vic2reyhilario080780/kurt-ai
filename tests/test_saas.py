@@ -584,6 +584,66 @@ class SkillPickerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m['role'] for m in sent], ['user'])
 
 
+class MemoryTests(unittest.IsolatedAsyncioTestCase):
+    """Persistent per-account memory (kurt/persona/memory.md's hosted
+    equivalent): always-on, injected into every real chat turn -- unlike
+    skill_id, which is an explicit per-turn override."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.gateway = RecordingGateway()
+        self.app = App(self.store, self.gateway)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='https://test')
+        self.addAsyncCleanup(self.client.aclose)
+        signup = await self.client.post(
+            '/v1/signup', json={'email': 'memtest@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        self.auth = {'Authorization': 'Bearer ' + signup.json()['token']}
+
+    async def test_defaults_to_empty_then_round_trips(self):
+        self.assertEqual((await self.client.get('/v1/memory', headers=self.auth)).json(), {'text': ''})
+        saved = await self.client.post('/v1/memory', json={'text': 'Gusto ng Taglish, Mac user.'}, headers=self.auth)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(
+            (await self.client.get('/v1/memory', headers=self.auth)).json(), {'text': 'Gusto ng Taglish, Mac user.'})
+
+    async def test_oversized_memory_rejected(self):
+        response = await self.client.post('/v1/memory', json={'text': 'x' * 4001}, headers=self.auth)
+        self.assertEqual(response.status_code, 400)
+
+    async def test_saved_memory_is_injected_into_every_chat_turn(self):
+        await self.client.post('/v1/memory', json={'text': 'Gusto ng Taglish, Mac user.'}, headers=self.auth)
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        sent = self.gateway.calls[-1]
+        self.assertEqual(sent[0]['role'], 'system')
+        self.assertIn('Gusto ng Taglish, Mac user.', sent[0]['content'])
+
+    async def test_no_memory_means_no_injected_system_message(self):
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(f'/v1/threads/{thread_id}', json={'prompt': 'hi'}, headers=self.auth)
+        sent = self.gateway.calls[-1]
+        self.assertEqual([m['role'] for m in sent], ['user'])
+
+    async def test_memory_and_skill_can_both_be_injected_in_the_right_order(self):
+        from kurt.skills.manager import BUILTIN_SKILLS
+        await self.client.post('/v1/memory', json={'text': 'Mac user.'}, headers=self.auth)
+        thread_id = (await self.client.post('/v1/threads', json={}, headers=self.auth)).json()['id']
+        await self.client.post(
+            f'/v1/threads/{thread_id}', json={'prompt': 'hi', 'skill_id': 'tiktok'}, headers=self.auth)
+        sent = self.gateway.calls[-1]
+        self.assertIn('Mac user.', sent[0]['content'])
+        self.assertEqual(sent[1]['content'], BUILTIN_SKILLS['tiktok']['system_prompt'])
+        self.assertEqual(sent[-1]['content'], 'hi')
+
+    async def test_memory_is_scoped_to_the_authenticated_tenant(self):
+        await self.client.post('/v1/memory', json={'text': 'Secret fact.'}, headers=self.auth)
+        other_signup = await self.client.post(
+            '/v1/signup', json={'email': 'other-mem@example.com', 'password': 'correct horse battery', 'client': 'bearer'})
+        other_auth = {'Authorization': 'Bearer ' + other_signup.json()['token']}
+        self.assertEqual((await self.client.get('/v1/memory', headers=other_auth)).json(), {'text': ''})
+
+
 class ThreadsTests(unittest.IsolatedAsyncioTestCase):
     """Multi-conversation history: /v1/threads list/create/rename/delete,
     and /v1/threads/<id> as a named sibling of the legacy singular

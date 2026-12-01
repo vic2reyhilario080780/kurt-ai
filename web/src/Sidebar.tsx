@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Tenant, Thread } from './api-client/client';
 
-export type View = 'chat' | 'customize' | 'devices' | 'security';
+export type View = 'chat' | 'customize' | 'memory' | 'devices' | 'security';
 
 export default function Sidebar({
   view,
@@ -87,6 +87,9 @@ export default function Sidebar({
       <div className="kurt-sidebar-nav kurt-sidebar-nav-bottom">
         <button type="button" aria-current={view === 'customize' ? 'page' : undefined} onClick={() => onNavigate('customize')}>
           Customize
+        </button>
+        <button type="button" aria-current={view === 'memory' ? 'page' : undefined} onClick={() => onNavigate('memory')}>
+          Memory
         </button>
         <button type="button" aria-current={view === 'devices' ? 'page' : undefined} onClick={() => onNavigate('devices')}>
           Devices

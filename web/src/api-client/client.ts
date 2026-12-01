@@ -156,6 +156,8 @@ export function createKurtClient({ baseUrl, tokenStore }: KurtClientOptions) {
         `/v1/threads/${threadId}`, { method: 'POST', body: JSON.stringify({ prompt, kind, skill_id: skillId }) },
       ),
     listSkills: () => request<{ skills: Skill[] }>('/v1/skills'),
+    getMemory: () => request<{ text: string }>('/v1/memory'),
+    setMemory: (text: string) => request<{ status: string }>('/v1/memory', { method: 'POST', body: JSON.stringify({ text }) }),
     chat: (messages: ChatMessage[]) =>
       request<{ request_id: string; result: { model: string; content: string } }>('/v1/chat', {
         method: 'POST',

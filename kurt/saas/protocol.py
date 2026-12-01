@@ -66,6 +66,18 @@ def pair_request(value):
     return {"code": code, "label": label}
 
 
+MAX_MEMORY_BYTES = 4000
+
+
+def memory_request(value):
+    if set(value) != {"text"}:
+        raise ValueError("Expected text only")
+    text = value["text"]
+    if not isinstance(text, str) or len(text.encode()) > MAX_MEMORY_BYTES:
+        raise ValueError("Memory text must be a string up to 4000 bytes")
+    return {"text": text}
+
+
 MAX_THREAD_TITLE_BYTES = 200
 
 

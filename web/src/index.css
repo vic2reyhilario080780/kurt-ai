@@ -641,6 +641,12 @@ body {
   font-size: 0.8rem;
 }
 
+.kurt-memory-field {
+  font-family: inherit;
+  resize: vertical;
+  min-height: 160px;
+}
+
 .kurt-customize-badge {
   display: flex;
   align-items: center;
