@@ -61,6 +61,21 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-01 — Claude.ai-style na interface sa Kurt Web, milestone 1: sidebar + visual redesign (Claude Code)
+- Ano: Bagong two-pane layout (sidebar nav: Chat/Devices/Security + plan badge/logout, saka main content area) kapalit ng dating single-card terminal look. Bagong typography (sans-serif, hindi na monospace), light/dark theme via `prefers-color-scheme`, bubble-style chat messages (user right-aligned, assistant plain) — sariling Kurt violet palette, hindi kinopya ang brand colors ng Claude.ai.
+- Bakit: Hiling ng user na gawing katulad ng Claude.ai ang interface ng Kurt Web — buong scope (sidebar+history, artifacts panel, visual polish, tool/skill picker); sinimulan sa visual/layout muna dahil self-contained ito at walang kailangang backend/data-model change.
+- Susunod: Totoong multiple-conversation history (kasalukuyan ay iisang shared conversation pa rin bawat tenant), artifacts panel, at tool/skill picker sa chat — kailangan ng bagong backend schema/endpoints bago ito.
+
+## 2026-12-01 — TOTP two-factor authentication (Claude Code)
+- Ano: Stdlib-only TOTP (RFC 6238) 2FA para sa `/v1/login` — gumagana sa lahat ng client (Web, CLI, mobile) dahil iisang endpoint lang ang tinatamaan nila. Bagong `/v1/mfa/enroll|confirm|disable|status`, backup codes (8, single-use), bagong `kurt cloud mfa enable/disable/status`, at bagong "Security" panel sa Web.
+- Bakit: Pinag-usapan ang threat model ng device-dispatch feature — pinakamalamang na paraan para ma-compromise ang web account ay phishing/credential-reuse, at 2FA ang direktang pampigil dito.
+- Validation: 674/674 tests pasado (6 bago). Totoong end-to-end test gamit totoong kinompyut na TOTP code laban sa live staging API (hindi lang mocked): enroll → confirm → gated login → backup-code single-use. Na-deploy sa staging (bagong Docker image `kurt-api:staging-8b3c136` + bagong web build), verified live sa totoong public domain.
+
+## 2026-11-30 — Kurt Web ↔ CLI device pairing v1 (Claude Code)
+- Ano: Bagong `kurt cloud pair <code>` / `kurt cloud listen` sa CLI at Devices panel sa Web — nagbibigay ng 6-digit pairing code ang Web, at pwede nang mag-dispatch ng restricted action (open app/URL lang) papunta sa paired device. Bagong `remote=True` mode sa `NativeToolRouter` na hindi nag-ooffer ng shell/files/MCP/UI-clicking sa model.
+- Bakit: Gusto ng user na magkausap ang Kurt Web at Kurt CLI; sinadyang pinaghigpitan ang execution surface para hindi maging full remote-control kung ma-compromise ang web session.
+- Validation: 668/668 tests pasado. Totoong live test sa staging: na-pair ang CLI gamit totoong pairing code, nag-dispatch ng "open Calculator" mula sa web, at totoong nabuksan/na-verify ang Calculator — end-to-end sa totoong server.
+
 ## 2026-11-30 — Live world headlines sa Kurt Web (Codex)
 - Nagdagdag ng hosted `world_news` tool na kumukuha ng recent BBC World headlines at article links. Naka-deploy sa Hetzner staging.
 - Pumasa ang 52 hosted/SaaS tests. Sa Chrome, ang eksaktong prompt na “anong balita ngayun sa buong mundo” ay nagbalik ng HTTP 200, BBC links, at successful tool receipt.
