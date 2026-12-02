@@ -1007,20 +1007,31 @@ class NativeToolRouter:
 
                     options["native_tools"] = [t for t in options["native_tools"] if t["function"]["name"] in self.HOSTED_TOOLS]
                     options["native_tools"].append(WORLD_NEWS_TOOL)
-                    for conn in self.mcp_connections:
-                        options["native_tools"].extend({
-                            "type": "function",
-                            "function": {"name": t["name"], "description": t["description"],
-                                        "parameters": t["input_schema"] or {"type": "object", "properties": {}}},
-                        } for t in conn["tools"])
+                    options["native_tools"].extend({
+                        "type": "function",
+                        "function": {"name": t["name"], "description": t["description"],
+                                    "parameters": t["input_schema"] or {"type": "object", "properties": {}}},
+                    } for conn in self.mcp_connections for t in conn["tools"])
                 elif self.remote:
                     options["native_tools"] = [t for t in options["native_tools"] if t["function"]["name"] in self.REMOTE_TOOLS]
                 elif pinned:
                     options["native_tools"] = [t for t in options["native_tools"]
                                                if t["function"]["name"] not in orchestration_tools]
                 full_catalog = options['native_tools']
-                if provider == 'groq' and not self.hosted and not self.remote:
-                    options['native_tools'] = groq_tool_schemas(full_catalog, selected_tools)
+                if provider == 'groq' and not self.remote:
+                    if self.hosted:
+                        # Bring-your-own MCP connections (Composio/Zapier/n8n) can add
+                        # dozens of tool schemas -- large enough on their own to push a
+                        # request past Groq's size ceiling (HTTP 413) even though the
+                        # small fixed HOSTED_TOOLS set never has. Only the MCP tools go
+                        # behind discovery-first select_tools; the core set stays
+                        # offered directly every turn, exactly as before.
+                        core_names = self.HOSTED_TOOLS | {"world_news"}
+                        core = [t for t in full_catalog if t["function"]["name"] in core_names]
+                        mcp_only = [t for t in full_catalog if t["function"]["name"] not in core_names]
+                        options["native_tools"] = core + (groq_tool_schemas(mcp_only, selected_tools) if mcp_only else [])
+                    else:
+                        options["native_tools"] = groq_tool_schemas(full_catalog, selected_tools)
             buffer = ""
             is_text = False
             request_messages = messages
@@ -1089,7 +1100,7 @@ class NativeToolRouter:
                 yield "Native workflow incomplete: the tool-step limit was reached. No further tools were executed."
                 return
             name = request["tool"]
-            if ((self.hosted and name not in self.HOSTED_TOOLS and name not in self._mcp_tool_source)
+            if ((self.hosted and name != 'select_tools' and name not in self.HOSTED_TOOLS and name not in self._mcp_tool_source)
                     or (self.remote and name not in self.REMOTE_TOOLS)):
                 yield INVALID_TOOL_REPLY
                 return

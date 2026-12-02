@@ -63,7 +63,13 @@ async def _complete(endpoint, key, model, messages, *, max_tokens, secrets, temp
         return scrub(content, secrets)
     except httpx.HTTPStatusError as exc:
         logging.getLogger(__name__).warning("Hosted model %s returned HTTP %s", model, exc.response.status_code)
-        rejected = exc.response.status_code in (401, 402, 403, 404, 429)
+        # 413 means this provider's own request-size ceiling was hit -- with
+        # bring-your-own MCP tools (Zapier/Composio/n8n) now able to add dozens
+        # of tool schemas to native_tools, a tenant's connected toolset alone
+        # can push a request over Groq's limit even though it's well within
+        # OpenRouter's, so the other candidate is worth a retry rather than a
+        # hard failure.
+        rejected = exc.response.status_code in (401, 402, 403, 404, 413, 429)
         raise ProviderUnavailable("Provider request failed", rejected=rejected) from None
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, OSError):
         raise ProviderUnavailable("Provider request failed") from None

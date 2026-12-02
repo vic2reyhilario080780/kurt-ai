@@ -61,6 +61,13 @@ magkasamang commit dati. Para bawasan ito:
 
 Implementation at nasubok na scope: [docs/SEMANTIC_ASSISTANT.md](docs/SEMANTIC_ASSISTANT.md).
 
+## 2026-12-02 — Fix: nag-eerror ang chat pagkatapos kumonekta ng maraming MCP tools (Claude Code)
+- Ano: `HostedAutoGateway`'s groq-routed hosted chat ngayon ay sinasalo (behind a `select_tools` discovery step, gaya ng ginagawa na para sa malaking local CLI catalog) ang mga tools mula sa bring-your-own MCP connections (Composio/Zapier/n8n) — hindi na direktang ipinapadala ang buong schema ng bawat isa sa bawat turn. Ang maliit, fixed na `HOSTED_TOOLS` set (search_native, inspect_native, search_web, read_webpage, list_skills, load_skill, world_news) ay nananatiling direktang naaalok bawat turn, walang pagbabago.
+- Ano: Dagdag na 413 (Payload Too Large) sa listahan ng "rejected" HTTP statuses sa `kurt/saas/gateway.py`'s `_complete()`, para subukan ang fallback provider kapag ganito pa rin mangyari.
+- Bakit: Totoong nareport ng user na "nag-eerror na naman ang chat" pagkatapos ikonekta ang Zapier (42 tools). Nakita sa production logs (`docker logs kurt-api`): paulit-ulit na `Hosted model openai/gpt-oss-20b returned HTTP 413`. Root cause: lahat ng MCP connection tool schemas (kabilang ang buong nested `input_schema` ng bawat isa) ay direktang idinadagdag sa bawat request sa Groq, kahit maliit lang talaga ang request-size ceiling ni Groq — 42 Zapier tools lang ay sapat nang lumagpas dito.
+- Validation: 743/743 tests pasado (1 bagong `test_large_mcp_toolset_is_discovery_gated_on_groq_to_avoid_413` sa `tests/test_hosted_auto.py` — pinapatunayan na ang 30-tool na synthetic MCP set ay hindi na direktang ipinapadala, gumagana pa rin ang buong select→execute na daloy end-to-end). Live-verified: totoong hosted chat sa staging (walang MCP) gumagana pa rin nang normal. Na-deploy ang backend (`kurt-api:staging-4393212-413fix`).
+- Susunod: Hindi pa totoong na-verify laban sa user's actual connected Zapier account (42 real tools) dahil wala akong access doon — kailangan niyang i-try ulit ang pag-chat pagkatapos ng deploy na ito para makumpirma.
+
 ## 2026-12-01 — Nakikita na ang listahan ng Zapier apps/tools pagkatapos ikonekta (Claude Code)
 - Ano: `/v1/zapier/status` ngayon ay nagbabalik din ng `tools` (name + description) bukod sa `connected` — dating connected-boolean lang, walang paraan makita kung ano talaga ang mga tools/apps na nakonekta. Bagong "Tingnan ang mga apps" toggle sa Zapier card sa Connectors page na nagpapakita ng buong listahan.
 - Bakit: Tinanong ng user paano makikita ang mga app ng Zapier — wala talagang UI dati para dito, `tool_count` number lang ang nakikita noong una'y nag-connect.
